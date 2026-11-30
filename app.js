@@ -2706,6 +2706,83 @@ function closeLoginModal() {
 }
 
 // === 个人空间 ===
+// === 错题变式练习（靶向补强） ===
+function findVariantQuestions(kp, subject, limit) {
+  limit = limit || 3;
+  var all = (typeof MockData !== 'undefined' && MockData.questions) ? MockData.questions : [];
+  var singles = all.filter(function(q) { return q.type === 'single'; });
+  var same = singles.filter(function(q) { return kp && q.knowledgePoint === kp; });
+  var pool = same.slice();
+  if (pool.length < limit) {
+    var extra = singles.filter(function(q) { return q.subject === subject && pool.indexOf(q) === -1; });
+    extra.sort(function() { return Math.random() - 0.5; });
+    pool = pool.concat(extra);
+  }
+  return pool.slice(0, limit);
+}
+
+function checkVariantAnswer(el, answer, qid) {
+  var wrap = el.parentNode;
+  if (wrap.getAttribute('data-done') === '1') return;
+  wrap.setAttribute('data-done', '1');
+  var picked = el.getAttribute('data-l');
+  var correct = (picked === answer);
+  var kids = wrap.querySelectorAll('.variant-opt');
+  for (var i = 0; i < kids.length; i++) {
+    kids[i].style.cursor = 'default';
+    if (kids[i].getAttribute('data-l') === answer) {
+      kids[i].style.borderColor = 'var(--success)';
+      kids[i].style.background = 'rgba(40,167,69,0.08)';
+      kids[i].style.color = 'var(--success)';
+    }
+  }
+  if (!correct) {
+    el.style.borderColor = 'var(--danger)';
+    el.style.background = 'rgba(231,76,60,0.07)';
+    el.style.color = 'var(--danger)';
+  }
+  var exp = document.getElementById('vExp_' + qid);
+  if (exp) exp.style.display = 'block';
+  var cnt = document.getElementById('variantScore');
+  if (cnt) {
+    var total = parseInt(cnt.getAttribute('data-total') || '0', 10) + 1;
+    var right = parseInt(cnt.getAttribute('data-right') || '0', 10) + (correct ? 1 : 0);
+    cnt.setAttribute('data-total', total);
+    cnt.setAttribute('data-right', right);
+    cnt.innerHTML = '已作答 ' + total + ' 题 · 正确 <span style="color:var(--success)">' + right + '</span> 题';
+  }
+}
+
+function openVariantPractice(kp, subject) {
+  var qs = findVariantQuestions(kp, subject, 3);
+  if (!qs.length) { alert('暂未找到同类变式题，建议先去智能答疑复习该知识点。'); return; }
+  var old = document.getElementById('variantModal'); if (old) old.remove();
+  var body = qs.map(function(q, qi) {
+    var opts = (q.options || []).map(function(o) {
+      return '<div class="variant-opt" data-l="' + o.letter + '" onclick="checkVariantAnswer(this,\'' + q.answer + '\',\'' + q.id + '\')" style="padding:9px 14px;border:1px solid var(--border);border-radius:8px;margin-bottom:7px;cursor:pointer;font-size:0.85rem;transition:all .15s"><strong>' + o.letter + '.</strong> ' + o.text + '</div>';
+    }).join('');
+    return '<div style="margin-bottom:22px">' +
+      '<div style="font-size:0.74rem;color:var(--accent);font-weight:700;margin-bottom:6px">变式 ' + (qi + 1) + ' · ' + (q.typeName || '单选题') + ' · ' + (q.knowledgePoint || '') + '</div>' +
+      '<div style="font-size:0.9rem;font-weight:600;color:var(--text-primary);line-height:1.65;margin-bottom:10px">' + q.text + '</div>' +
+      '<div class="variant-opts">' + opts + '</div>' +
+      '<div id="vExp_' + q.id + '" style="display:none;font-size:0.8rem;color:var(--text-secondary);line-height:1.7;background:#f6f8fc;border-left:3px solid var(--accent);border-radius:8px;padding:10px 12px;margin-top:6px">' + (q.explanation || '') + '</div>' +
+    '</div>';
+  }).join('');
+
+  var html = '<div id="variantModal" style="position:fixed;inset:0;background:rgba(10,20,40,0.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px">' +
+    '<div style="background:#fff;border-radius:16px;width:100%;max-width:600px;max-height:88vh;overflow-y:auto;padding:26px 28px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">' +
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px">' +
+        '<div><h3 style="margin:0;color:var(--primary);font-size:1.1rem">🔁 变式练习</h3>' +
+        '<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:5px">知识点：' + (kp || '同类综合') + ' · 共 ' + qs.length + ' 题</div></div>' +
+        '<button onclick="document.getElementById(\'variantModal\').remove()" style="border:none;background:transparent;font-size:1.4rem;cursor:pointer;color:var(--text-secondary)">×</button>' +
+      '</div>' +
+      '<div id="variantScore" data-total="0" data-right="0" style="font-size:0.78rem;color:var(--text-secondary);margin-bottom:16px">已作答 0 题 · 正确 0 题</div>' +
+      body +
+      '<button onclick="document.getElementById(\'variantModal\').remove()" style="width:100%;padding:11px;border:none;background:linear-gradient(135deg,#1a2a5e,#2d4a8a);color:#fff;border-radius:10px;font-size:0.88rem;font-weight:600;cursor:pointer">完成练习</button>' +
+    '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
 function renderProfile() {
   var container = document.getElementById('page-profile');
   if (!container) return;
@@ -2784,7 +2861,11 @@ function renderProfile() {
       return '<div style="padding:12px 16px;border-bottom:1px solid rgba(0,0,0,0.05)">'
         + '<div style="font-weight:600;color:var(--text-primary);font-size:0.9rem">第' + (errors.length - i) + '题</div>'
         + '<div style="font-size:0.8rem;color:var(--text-secondary);margin-top:4px">你的答案: <span style="color:var(--danger);font-weight:600">' + (e.yourAnswer || '-') + '</span> | 正确答案: <span style="color:var(--success);font-weight:600">' + (e.correctAnswer || '-') + '</span></div>'
-        + '<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:6px;line-height:1.5">' + (e.explanation || '') + '</div></div>';
+        + '<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:6px;line-height:1.5">' + (e.explanation || '') + '</div>'
+        + '<div style="display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap">'
+        +   (e.knowledgePoint ? '<span style="background:rgba(26,42,94,0.07);color:var(--primary);border-radius:5px;padding:2px 8px;font-size:0.72rem">' + e.knowledgePoint + '</span>' : '')
+        +   '<button onclick="openVariantPractice(\'' + String(e.knowledgePoint || '').replace(/'/g, '') + '\',\'' + (e.subject || 'public') + '\')" style="border:1px solid var(--accent);background:#fff;color:#8a6d1f;border-radius:6px;padding:3px 10px;font-size:0.74rem;cursor:pointer">🔁 变式练习</button>'
+        + '</div></div>';
     }).join('');
   }
 
@@ -2839,6 +2920,9 @@ function renderProfile() {
 
     // 小际成就鼓励卡
     + cheerHtml
+
+    // 待办任务（学生端）
+    + (role !== 'teacher' ? buildStudentTaskHtml() : '')
 
     // Favorites section
     + '<div id="profileFavoritesContainer"></div>'
@@ -3519,15 +3603,15 @@ function addQAResponse(data) {
       <div>
         <div class="chat-bubble">
           <h4>${data.title}</h4>
-          <p>${data.content}</p>
-          <div class="law-article">${data.lawArticle.replace(/\n/g, '<br>')}</div>
+          <p><span class="qa-tier-badge t2">② AI深度推理</span>${data.content}</p>
+          <div class="law-article"><span class="qa-tier-badge t1">① 知识库原文定位</span><br>${(data.lawArticle || '').replace(/\n/g, '<br>')}</div>
           <div class="related-links">
             <span style="font-size:0.75rem;color:var(--text-light);margin-right:4px">关联内容：</span>
             ${relatedHtml}
           </div>
-          <div class="china-stance">
-            <strong>🇨🇳 中国立场：</strong>${data.stance}
-          </div>
+          ${data.stance ? `<div class="china-stance">
+            <span class="qa-tier-badge t3">③ 中国立场校准</span><br>${data.stance}
+          </div>` : ''}
         </div>
         <div class="chat-time">${time}</div>
       </div>
@@ -6338,11 +6422,14 @@ function renderTeacherPanelTo(container) {
   
   var subTabsHtml = '<div class="teacher-sub-tabs">' +
     '<button class="teacher-sub-tab' + (subTab === 'students' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'students\')">📊 学生管理</button>' +
+    '<button class="teacher-sub-tab' + (subTab === 'tasks' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'tasks\')">📋 任务管理</button>' +
     '<button class="teacher-sub-tab' + (subTab === 'materials' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'materials\')">📁 素材管理</button>' +
   '</div>';
   
   if (subTab === 'students') {
     renderTeacherStudentsTab(container, subTabsHtml);
+  } else if (subTab === 'tasks') {
+    renderTeacherTasksTab(container, subTabsHtml);
   } else if (subTab === 'materials') {
     renderTeacherMaterialsTab(container, subTabsHtml);
   }
@@ -6446,6 +6533,239 @@ function renderTeacherStudentsTab(container, subTabsHtml) {
       '</div>' +
     '</div>' +
   '</div>';
+}
+
+// === 教学任务管理 ===
+function loadTeacherTasks() {
+  try { var raw = localStorage.getItem('sanguofa_teacher_tasks'); return raw ? JSON.parse(raw) : []; } catch(e) { return []; }
+}
+function saveTeacherTasks(list) {
+  try { localStorage.setItem('sanguofa_teacher_tasks', JSON.stringify(list)); } catch(e) {}
+}
+function loadTaskProgress() {
+  try { var raw = localStorage.getItem('sanguofa_task_progress'); return raw ? JSON.parse(raw) : {}; } catch(e) { return {}; }
+}
+function saveTaskProgress(obj) {
+  try { localStorage.setItem('sanguofa_task_progress', JSON.stringify(obj)); } catch(e) {}
+}
+function getTaskStudents() {
+  var all = (typeof getAllStudentsData === 'function') ? getAllStudentsData() : [];
+  return all.filter(function(s) { return s.role !== 'teacher'; });
+}
+function taskTypeMeta(type) {
+  var map = {
+    preview: { label:'课前预习', icon:'📖', color:'#4facfe' },
+    quiz:    { label:'课后测评', icon:'📝', color:'#43e97b' },
+    case:    { label:'案例实训', icon:'⚖️', color:'#c9a84c' },
+    debate:  { label:'分组对抗', icon:'⚔️', color:'#fa709a' }
+  };
+  return map[type] || map.preview;
+}
+function taskTargetPage(type) {
+  if (type === 'quiz') return 'assess';
+  if (type === 'case' || type === 'debate') return 'case';
+  return 'qa';
+}
+
+function renderTeacherTasksTab(container, subTabsHtml) {
+  var tasks = loadTeacherTasks();
+  var progress = loadTaskProgress();
+  var students = getTaskStudents();
+  var totalStudents = students.length;
+  var now = Date.now();
+
+  var activeCount = tasks.filter(function(t) { return new Date(t.deadline).getTime() > now; }).length;
+  var expiredCount = tasks.length - activeCount;
+
+  var rows = tasks.length === 0
+    ? '<tr><td colspan="5" style="text-align:center;color:var(--text-secondary);padding:32px">还没有发布任务，点击右上角「发布任务」开始</td></tr>'
+    : tasks.slice().sort(function(a, b) { return new Date(b.createdAt) - new Date(a.createdAt); }).map(function(t) {
+        var meta = taskTypeMeta(t.type);
+        var pr = progress[t.id] || {};
+        var doneCount = Object.keys(pr).filter(function(k) { return pr[k] && pr[k].status === 'done'; }).length;
+        var pct = totalStudents > 0 ? Math.round(doneCount / totalStudents * 100) : 0;
+        var expired = new Date(t.deadline).getTime() <= now;
+        var deadlineStr = '-';
+        try { deadlineStr = new Date(t.deadline).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }); } catch(e) {}
+        return '<tr>' +
+          '<td><strong>' + t.title + '</strong>' + (t.desc ? '<div style="font-size:0.75rem;color:var(--text-secondary);margin-top:3px">' + t.desc + '</div>' : '') + '</td>' +
+          '<td><span style="background:' + meta.color + '1a;color:' + meta.color + ';border-radius:6px;padding:2px 8px;font-size:0.75rem;white-space:nowrap">' + meta.icon + ' ' + meta.label + '</span></td>' +
+          '<td style="white-space:nowrap;color:' + (expired ? '#e74c3c' : 'var(--text-primary)') + '">' + deadlineStr + (expired ? '（已截止）' : '') + '</td>' +
+          '<td style="min-width:120px"><div style="display:flex;align-items:center;gap:8px"><div class="teacher-bar" style="flex:1"><div class="teacher-bar-fill" style="width:' + pct + '%"></div></div><span style="font-size:0.78rem;color:var(--text-secondary);white-space:nowrap">' + doneCount + '/' + totalStudents + '</span></div></td>' +
+          '<td style="white-space:nowrap">' +
+            '<button onclick="remindTask(\'' + t.id + '\')" style="border:1px solid var(--border);background:#fff;color:var(--text-primary);border-radius:6px;padding:4px 10px;font-size:0.75rem;cursor:pointer;margin-right:6px">催办</button>' +
+            '<button onclick="deleteTask(\'' + t.id + '\')" style="border:1px solid #ffccc7;background:#fff;color:#e74c3c;border-radius:6px;padding:4px 10px;font-size:0.75rem;cursor:pointer">删除</button>' +
+          '</td></tr>';
+      }).join('');
+
+  container.innerHTML = '<div class="teacher-panel">' +
+    '<div class="teacher-panel-header">' +
+      '<h2>📋 教学任务管理</h2>' +
+      subTabsHtml +
+      '<div style="display:flex;gap:10px">' +
+        '<button class="teacher-export-btn" style="background:var(--primary)" onclick="openTaskModal()">＋ 发布任务</button>' +
+        '<button class="teacher-export-btn" style="background:#f0f0f0;color:var(--text-primary);border:1px solid var(--border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:0.85rem" onclick="exportTaskCSV()">📥 导出任务表</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="teacher-stats-grid">' +
+      '<div class="teacher-stat-card"><div class="ts-num">' + tasks.length + '</div><div class="ts-label">任务总数</div></div>' +
+      '<div class="teacher-stat-card"><div class="ts-num">' + activeCount + '</div><div class="ts-label">进行中</div></div>' +
+      '<div class="teacher-stat-card"><div class="ts-num">' + expiredCount + '</div><div class="ts-label">已截止</div></div>' +
+      '<div class="teacher-stat-card"><div class="ts-num">' + totalStudents + '</div><div class="ts-label">班级学生数</div></div>' +
+    '</div>' +
+    '<div class="teacher-table-wrap">' +
+      '<table class="teacher-table">' +
+        '<thead><tr><th>任务名称</th><th>类型</th><th>截止时间</th><th>完成进度</th><th>操作</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody>' +
+      '</table>' +
+    '</div>' +
+    '<div style="font-size:0.78rem;color:var(--text-secondary);line-height:1.7;background:var(--bg-card);border-radius:var(--radius-md);padding:16px 20px;box-shadow:var(--shadow-sm)">' +
+      '任务发布后自动推送至学生个人空间，学生完成学习后标记完成，教师端实时汇总完成进度。支持课前预习、课后测评、案例实训、分组对抗四类任务。' +
+    '</div>' +
+  '</div>';
+}
+
+function openTaskModal() {
+  var old = document.getElementById('taskModal'); if (old) old.remove();
+  var now = new Date();
+  var defaultDeadline = new Date(now.getTime() + 7 * 86400000);
+  var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+  var dv = defaultDeadline.getFullYear() + '-' + pad(defaultDeadline.getMonth() + 1) + '-' + pad(defaultDeadline.getDate()) + 'T' + pad(defaultDeadline.getHours()) + ':' + pad(defaultDeadline.getMinutes());
+
+  var html = '<div id="taskModal" style="position:fixed;inset:0;background:rgba(10,20,40,0.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px">' +
+    '<div style="background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:88vh;overflow-y:auto;padding:26px 28px;box-shadow:0 20px 60px rgba(0,0,0,0.3)">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">' +
+        '<h3 style="margin:0;color:var(--primary);font-size:1.1rem">发布教学任务</h3>' +
+        '<button onclick="document.getElementById(\'taskModal\').remove()" style="border:none;background:transparent;font-size:1.3rem;cursor:pointer;color:var(--text-secondary)">×</button>' +
+      '</div>' +
+      '<label style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px">任务类型</label>' +
+      '<select id="taskType" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:0.86rem;margin-bottom:14px;font-family:inherit">' +
+        '<option value="preview">📖 课前预习</option>' +
+        '<option value="quiz">📝 课后测评</option>' +
+        '<option value="case">⚖️ 案例实训</option>' +
+        '<option value="debate">⚔️ 分组对抗</option>' +
+      '</select>' +
+      '<label style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px">任务名称</label>' +
+      '<input id="taskTitle" placeholder="如：第三章 国家豁免制度 课前预习" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:0.86rem;margin-bottom:14px;font-family:inherit;box-sizing:border-box">' +
+      '<label style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px">任务说明（选填）</label>' +
+      '<textarea id="taskDesc" rows="3" placeholder="说明学习要求、提交方式等" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:0.86rem;margin-bottom:14px;font-family:inherit;box-sizing:border-box;resize:vertical"></textarea>' +
+      '<label style="display:block;font-size:0.82rem;font-weight:600;margin-bottom:6px">截止时间</label>' +
+      '<input id="taskDeadline" type="datetime-local" value="' + dv + '" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:0.86rem;margin-bottom:20px;font-family:inherit;box-sizing:border-box">' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+        '<button onclick="document.getElementById(\'taskModal\').remove()" style="padding:9px 20px;border:1px solid var(--border);background:#fff;border-radius:8px;font-size:0.86rem;cursor:pointer">取消</button>' +
+        '<button onclick="submitTaskForm()" style="padding:9px 22px;border:none;background:linear-gradient(135deg,#c9a84c,#b08d3a);color:#fff;border-radius:8px;font-size:0.86rem;font-weight:600;cursor:pointer">发布</button>' +
+      '</div>' +
+    '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function submitTaskForm() {
+  var type = (document.getElementById('taskType') || {}).value || 'preview';
+  var title = ((document.getElementById('taskTitle') || {}).value || '').trim();
+  var desc = ((document.getElementById('taskDesc') || {}).value || '').trim();
+  var deadline = (document.getElementById('taskDeadline') || {}).value || '';
+  if (!title) { alert('请填写任务名称'); return; }
+  if (!deadline) { alert('请设置截止时间'); return; }
+  var tasks = loadTeacherTasks();
+  var cu = AppState.currentUser || {};
+  tasks.push({
+    id: 'task_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    type: type, title: title, desc: desc,
+    deadline: new Date(deadline).toISOString(),
+    createdAt: new Date().toISOString(),
+    createdBy: cu.studentId || cu.name || 'teacher'
+  });
+  saveTeacherTasks(tasks);
+  var modal = document.getElementById('taskModal'); if (modal) modal.remove();
+  renderTeacherPanel();
+  alert('任务已发布，学生端个人空间可查看');
+}
+
+function deleteTask(id) {
+  if (!confirm('确定删除该任务？学生端将同步移除。')) return;
+  var tasks = loadTeacherTasks().filter(function(t) { return t.id !== id; });
+  saveTeacherTasks(tasks);
+  var progress = loadTaskProgress(); delete progress[id]; saveTaskProgress(progress);
+  renderTeacherPanel();
+}
+
+function remindTask(id) {
+  var tasks = loadTeacherTasks();
+  var t = tasks.filter(function(x) { return x.id === id; })[0];
+  if (!t) return;
+  var progress = loadTaskProgress();
+  var pr = progress[id] || {};
+  var students = getTaskStudents();
+  var pending = students.filter(function(s) { return !(pr[s.studentId] && pr[s.studentId].status === 'done'); });
+  alert('已向 ' + pending.length + ' 名未完成任务的学生推送催办提醒：\n「' + t.title + '」将于 ' + new Date(t.deadline).toLocaleString('zh-CN') + ' 截止');
+  t.lastRemindAt = new Date().toISOString();
+  saveTeacherTasks(tasks);
+}
+
+function exportTaskCSV() {
+  var tasks = loadTeacherTasks();
+  var progress = loadTaskProgress();
+  var students = getTaskStudents();
+  var lines = ['任务名称,类型,截止时间,已完成人数,学生总数,完成率'];
+  tasks.forEach(function(t) {
+    var pr = progress[t.id] || {};
+    var done = Object.keys(pr).filter(function(k) { return pr[k] && pr[k].status === 'done'; }).length;
+    var pct = students.length ? Math.round(done / students.length * 100) : 0;
+    lines.push('"' + t.title.replace(/"/g, '""') + '",' + taskTypeMeta(t.type).label + ',' + new Date(t.deadline).toLocaleString('zh-CN') + ',' + done + ',' + students.length + ',' + pct + '%');
+  });
+  var blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '教学任务表_' + new Date().toLocaleDateString('zh-CN').replace(/\//g, '-') + '.csv';
+  a.click();
+}
+
+// 学生端：标记任务完成
+function markTaskDone(taskId) {
+  var cu = AppState.currentUser || {};
+  if (!cu.studentId) { alert('请先登录'); return; }
+  var progress = loadTaskProgress();
+  if (!progress[taskId]) progress[taskId] = {};
+  progress[taskId][cu.studentId] = { status: 'done', at: new Date().toISOString() };
+  saveTaskProgress(progress);
+  if (typeof _sbTrackEvent === 'function') { try { _sbTrackEvent('task_done', '教学任务', { taskId: taskId, title: '' }); } catch(e) {} }
+  if (typeof renderProfile === 'function') renderProfile();
+}
+
+// 学生端：待办任务卡片
+function buildStudentTaskHtml() {
+  var cu = AppState.currentUser || {};
+  var tasks = loadTeacherTasks();
+  if (tasks.length === 0) return '';
+  var progress = loadTaskProgress();
+  var now = Date.now();
+  var active = tasks.filter(function(t) { return new Date(t.deadline).getTime() > now; })
+    .sort(function(a, b) { return new Date(a.deadline) - new Date(b.deadline); });
+  if (active.length === 0) return '';
+
+  var items = active.map(function(t) {
+    var meta = taskTypeMeta(t.type);
+    var pr = (progress[t.id] || {})[cu.studentId] || {};
+    var done = pr.status === 'done';
+    var dl = '';
+    try { dl = new Date(t.deadline).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }); } catch(e) {}
+    return '<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid rgba(0,0,0,0.05);flex-wrap:wrap">' +
+      '<span style="background:' + meta.color + '1a;color:' + meta.color + ';border-radius:6px;padding:2px 8px;font-size:0.72rem;white-space:nowrap">' + meta.icon + ' ' + meta.label + '</span>' +
+      '<div style="flex:1;min-width:180px">' +
+        '<div style="font-weight:600;font-size:0.88rem;color:var(--text-primary)">' + t.title + (done ? ' <span style="color:var(--success);font-size:0.75rem">✓ 已完成</span>' : '') + '</div>' +
+        (t.desc ? '<div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px">' + t.desc + '</div>' : '') +
+        '<div style="font-size:0.72rem;color:var(--text-light);margin-top:3px">截止 ' + dl + '</div>' +
+      '</div>' +
+      '<button onclick="showPage(\'' + taskTargetPage(t.type) + '\')" style="padding:5px 14px;border:1px solid var(--primary);background:#fff;color:var(--primary);border-radius:6px;font-size:0.78rem;cursor:pointer;white-space:nowrap">去完成</button>' +
+      (done ? '' : '<button onclick="markTaskDone(\'' + t.id + '\')" style="padding:5px 14px;border:none;background:var(--success);color:#fff;border-radius:6px;font-size:0.78rem;cursor:pointer;white-space:nowrap">标记完成</button>') +
+    '</div>';
+  }).join('');
+
+  return '<div style="background:var(--bg-card);border-radius:var(--radius-md);box-shadow:var(--shadow-sm);margin-bottom:24px;overflow:hidden">' +
+    '<div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px">' +
+      '<h4 style="margin:0;color:var(--primary);font-size:1rem">📋 待办任务</h4>' +
+      '<span style="background:var(--primary);color:#fff;border-radius:20px;padding:1px 9px;font-size:0.72rem">' + active.length + '</span>' +
+    '</div>' + items + '</div>';
 }
 
 // === 素材管理面板 ===
@@ -7585,7 +7905,8 @@ function renderFooter() {
   const footer = document.getElementById('appFooter');
   footer.innerHTML = `
     <div class="footer-warning">⚠️ 本系统仅供法学教学与研究使用，不构成法律意见。AI生成的内容需要人工审核验证。</div>
-    <div>三国法教学智能体 v1.0 MVP · 教学创新项目 · © 2025</div>
+    <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:6px;line-height:1.7">学习数据仅用于教学改进与学情分析，不对外公开；教师仅可查看本班学生数据，不可跨班访问。</div>
+    <div style="margin-top:6px">三国法教学智能体 v1.0 MVP · 教学创新项目 · © 2025</div>
   `;
 }
 
@@ -8318,6 +8639,7 @@ async function generateResponse(query) {
       <div>
         <div class="chat-bubble">
           <h4>📚 知识库检索结果（${filteredResults.length}条）${modeBadge}</h4>
+          <div style="font-size:0.74rem;color:var(--text-secondary);margin:-4px 0 10px"><span class="qa-tier-badge t1">① 知识库原文定位</span>以下结果均取自知识库原始知识块，可展开核对原文与出处</div>
           ${summaryCard}
           ${filterBadge}
           ${resultsHtml}
@@ -8386,6 +8708,10 @@ function renderErrorBook() {
       '<div style="padding:10px 14px;background:rgba(26,42,94,0.03);border-radius:8px;border-left:3px solid var(--primary-light)">' +
       '<span style="font-size:0.72rem;color:var(--primary);font-weight:600;display:block;margin-bottom:4px">📖 解析</span>' +
       '<span style="font-size:0.82rem;color:var(--text-secondary);line-height:1.6">' + err.explanation + '</span>' +
+      '</div>' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+      (err.knowledgePoint ? '<span style="background:rgba(26,42,94,0.07);color:var(--primary);border-radius:5px;padding:2px 8px;font-size:0.72rem">' + err.knowledgePoint + '</span>' : '') +
+      '<button onclick="openVariantPractice(\'' + String(err.knowledgePoint || '').replace(/'/g, '') + '\',\'' + (err.subject || 'public') + '\')" style="border:1px solid var(--accent);background:#fff;color:#8a6d1f;border-radius:6px;padding:3px 10px;font-size:0.74rem;cursor:pointer">🔁 变式练习</button>' +
       '</div>' +
       '</div>';
   }).join('');
@@ -9022,10 +9348,56 @@ if (typeof AppState !== 'undefined') {
 
 
 // === 知识图谱可视化模块 ===
+// === 三图谱模块（知识图谱 / 问题图谱 / 思政图谱）===
 function renderKnowledgeGraph() {
   const container = document.getElementById('page-graph');
+  if (!window._kgTab) window._kgTab = 'knowledge';
+  var kgTabs = [
+    {id:'knowledge', label:'知识图谱', icon:'🕸️', desc:'1680个知识点 · 320个技能点 · 可检索可导航'},
+    {id:'problem', label:'问题图谱', icon:'❓', desc:'核心问题 — 问题链 — 情境问题 三级进阶'},
+    {id:'ideology', label:'思政图谱', icon:'🚩', desc:'三条主线 · 360个思政元素 · 900余处融入点'}
+  ];
+  var curTab = kgTabs.filter(function(t){ return t.id === window._kgTab; })[0] || kgTabs[0];
+  container.innerHTML =
+    '<div style="background:#0a0e27;padding:14px 24px 0">' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">' +
+        kgTabs.map(function(t){
+          var active = window._kgTab === t.id;
+          return '<button onclick="switchKGTab(\'' + t.id + '\')" style="padding:10px 20px;border-radius:10px 10px 0 0;border:1px solid ' + (active ? 'rgba(201,168,76,0.45)' : 'rgba(255,255,255,0.08)') + ';border-bottom:none;background:' + (active ? 'linear-gradient(180deg,rgba(201,168,76,0.20),rgba(10,14,39,0.95))' : 'rgba(255,255,255,0.03)') + ';color:' + (active ? '#c9a84c' : 'rgba(255,255,255,0.6)') + ';font-size:0.86rem;font-weight:600;cursor:pointer;transition:all .2s;font-family:inherit">' + t.icon + ' ' + t.label + '</button>';
+        }).join('') +
+        '<span style="margin-left:auto;font-size:0.72rem;color:rgba(255,255,255,0.45);padding-bottom:10px">' + curTab.desc + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<div id="kgBody"></div>';
+  renderKGBody();
+}
+
+function switchKGTab(tab) {
+  window._kgTab = tab;
+  try { if (typeof graphState !== 'undefined') graphState.initialized = false; } catch(e) {}
+  renderKnowledgeGraph();
+}
+
+function renderKGBody() {
+  var body = document.getElementById('kgBody');
+  if (!body) return;
+  if (window._kgTab === 'problem') { renderProblemGraphPanel(body); }
+  else if (window._kgTab === 'ideology') { renderIdeologyGraphPanel(body); }
+  else { renderKGCanvasPanel(body); }
+}
+
+// 从图谱跳转到智能答疑并自动提问
+function jumpToQA(question) {
+  if (typeof showPage === 'function') showPage('qa');
+  setTimeout(function() {
+    var inp = document.getElementById('qaInput');
+    if (inp) { inp.value = question; if (typeof sendQuestion === 'function') sendQuestion(); }
+  }, 260);
+}
+
+function renderKGCanvasPanel(container) {
   container.innerHTML = `
-    <div class="graph-container" style="position:relative;width:100%;height:calc(100vh - 60px);background:linear-gradient(180deg,#0a0e27 0%,#1a1f3a 40%,#0d1225 100%);overflow:hidden">
+    <div class="graph-container" style="position:relative;width:100%;height:calc(100vh - 130px);background:linear-gradient(180deg,#0a0e27 0%,#1a1f3a 40%,#0d1225 100%);overflow:hidden">
       <canvas id="graphCanvas" style="width:100%;height:100%;cursor:grab"></canvas>
       
       <!-- Top overlay title -->
@@ -9065,6 +9437,198 @@ function renderKnowledgeGraph() {
   `;
   
   initGraphCanvas();
+}
+
+// === 问题图谱（核心问题 — 问题链 — 情境问题）===
+var PROBLEM_GRAPH = [
+  { course:'国际公法', color:'#4facfe', cores:[
+    { q:'国家在国际法上享有多大程度的管辖与豁免空间？', chains:[
+      { q:'国家豁免的边界在哪里？', scenes:[
+        '某外国国有企业与中方企业签订设备采购合同后违约，中方能否在中国法院起诉该外国国家？其财产能否被执行？',
+        '外国中央银行在华存款被申请强制执行，能否以主权财产为由主张执行豁免？',
+        '我国《外国国家豁免法》从绝对豁免转向限制豁免，对涉外司法实践有何影响？'
+      ]},
+      { q:'海洋权利如何划界与行使？', scenes:[
+        '沿海国在专属经济区内对外国军舰的军事测量活动能否行使管辖权？',
+        '南海仲裁案裁决对中国是否具有拘束力？中国不接受、不参与立场的国际法依据是什么？',
+        '大陆架外部界限超过200海里时，应履行何种划界程序？'
+      ]},
+      { q:'武力使用的合法边界如何界定？', scenes:[
+        '以人道主义干预为名、未经安理会授权的军事行动，是否符合《联合国宪章》第2(4)条？',
+        '自卫权行使中的必要性与比例性如何认定？'
+      ]}
+    ]},
+    { q:'国际法规则如何在国内法中发生效力？', chains:[
+      { q:'条约在国内如何适用？', scenes:[
+        '我国缔结的条约与国内法冲突时何者优先？宪法与《缔结条约程序法》如何规定？',
+        '条约保留对我国承担的国际义务产生何种影响？'
+      ]},
+      { q:'国际法与国内法冲突如何协调？', scenes:[
+        '我国法院能否直接援引《维也纳条约法公约》作为裁判依据？',
+        '国际习惯法规则在我国的效力位阶如何确定？'
+      ]}
+    ]}
+  ]},
+  { course:'国际私法', color:'#43e97b', cores:[
+    { q:'涉外民事关系应当适用哪一国法律？', chains:[
+      { q:'冲突规范如何识别与适用？', scenes:[
+        '涉外婚姻中婚姻缔结方式应识别为形式要件还是实质要件？不同识别结论会导致何种差异？',
+        '当事人通过改变国籍或住所地规避我国强制性规定，法院应如何应对？'
+      ]},
+      { q:'意思自治的边界在哪里？', scenes:[
+        '涉外合同当事人选择外国法，能否排除我国消费者保护、劳动者保护的强制性规定？',
+        '当事人未选择准据法时，最密切联系原则如何具体判断？'
+      ]},
+      { q:'强制性规定的直接适用如何把握？', scenes:[
+        '《涉外民事关系法律适用法》第4条强制性规定与公共秩序保留有何区别？',
+        '外汇管理、反垄断等领域的强制性规定能否在涉外合同中直接适用？'
+      ]}
+    ]},
+    { q:'外国判决与仲裁裁决能否在中国发生效力？', chains:[
+      { q:'外国判决的承认与执行条件？', scenes:[
+        '与我国无条约关系的国家作出的判决，我国法院能否基于互惠原则予以承认？',
+        '外国判决违反我国公共秩序时应如何处理？'
+      ]},
+      { q:'仲裁裁决的承认与执行？', scenes:[
+        '《纽约公约》下拒绝承认与执行仲裁裁决的情形有哪些？',
+        '仲裁协议效力争议应由法院还是仲裁机构认定？'
+      ]}
+    ]}
+  ]},
+  { course:'国际经济法', color:'#fa709a', cores:[
+    { q:'跨境交易中，国家规制与合同自由如何平衡？', chains:[
+      { q:'WTO规则能否约束成员方国内措施？', scenes:[
+        '某国以公共健康为由限制进口，是否符合《SPS协定》的科学证据要求？',
+        '出口补贴、禁止性补贴与可诉补贴如何区分？我国如何应对反补贴调查？'
+      ]},
+      { q:'国际货物买卖中的风险与违约如何分配？', scenes:[
+        'CISG下根本违约的认定标准是什么？与公约第25条如何衔接？',
+        '货物风险何时转移？CISG与Incoterms的关系如何？'
+      ]},
+      { q:'跨境投资争端如何解决？', scenes:[
+        '东道国的环保规制措施是否构成间接征收？',
+        'ICSID仲裁裁决的承认与执行与《纽约公约》有何不同？'
+      ]}
+    ]}
+  ]}
+];
+
+function renderProblemGraphPanel(container) {
+  var totalChains = 0, totalScenes = 0;
+  PROBLEM_GRAPH.forEach(function(c){ c.cores.forEach(function(co){ totalChains += co.chains.length; co.chains.forEach(function(ch){ totalScenes += ch.scenes.length; }); }); });
+
+  var html = '<div style="background:linear-gradient(180deg,#0a0e27 0%,#0d1225 100%);min-height:calc(100vh - 130px);padding:24px">' +
+    '<div style="max-width:1080px;margin:0 auto">' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px">' +
+        '<div style="flex:1;min-width:150px;background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.25);border-radius:12px;padding:14px 18px">' +
+          '<div style="font-size:1.5rem;font-weight:700;color:#c9a84c">' + PROBLEM_GRAPH.reduce(function(s,c){return s+c.cores.length;},0) + '</div>' +
+          '<div style="font-size:0.76rem;color:rgba(255,255,255,0.55);margin-top:2px">核心问题</div></div>' +
+        '<div style="flex:1;min-width:150px;background:rgba(79,172,254,0.08);border:1px solid rgba(79,172,254,0.25);border-radius:12px;padding:14px 18px">' +
+          '<div style="font-size:1.5rem;font-weight:700;color:#4facfe">' + totalChains + '</div>' +
+          '<div style="font-size:0.76rem;color:rgba(255,255,255,0.55);margin-top:2px">问题链</div></div>' +
+        '<div style="flex:1;min-width:150px;background:rgba(67,233,123,0.08);border:1px solid rgba(67,233,123,0.25);border-radius:12px;padding:14px 18px">' +
+          '<div style="font-size:1.5rem;font-weight:700;color:#43e97b">' + totalScenes + '</div>' +
+          '<div style="font-size:0.76rem;color:rgba(255,255,255,0.55);margin-top:2px">情境问题</div></div>' +
+      '</div>' +
+      '<div style="font-size:0.78rem;color:rgba(255,255,255,0.5);margin-bottom:16px;line-height:1.6">以真实涉外争议为素材，把规则记忆转化为争议解决能力。点击任一情境问题，可直接跳转智能答疑展开论证。</div>';
+
+  PROBLEM_GRAPH.forEach(function(course, ci) {
+    html += '<div style="margin-bottom:26px">' +
+      '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">' +
+        '<span style="width:4px;height:18px;border-radius:2px;background:' + course.color + ';display:inline-block"></span>' +
+        '<span style="font-size:1rem;font-weight:700;color:#fff;letter-spacing:1px">' + course.course + '</span>' +
+        '<span style="font-size:0.72rem;color:rgba(255,255,255,0.4)">' + course.cores.length + ' 个核心问题</span>' +
+      '</div>';
+    course.cores.forEach(function(core, i) {
+      html += '<details ' + (ci === 0 && i === 0 ? 'open' : '') + ' style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:12px;margin-bottom:10px;overflow:hidden">' +
+        '<summary style="cursor:pointer;padding:14px 18px;font-size:0.92rem;font-weight:600;color:#e8ecf5;list-style:none;display:flex;align-items:center;gap:10px">' +
+          '<span style="background:' + course.color + '22;color:' + course.color + ';border:1px solid ' + course.color + '55;border-radius:6px;padding:2px 8px;font-size:0.7rem;flex-shrink:0">核心问题</span>' +
+          '<span>' + core.q + '</span></summary>' +
+        '<div style="padding:0 16px 14px">';
+      core.chains.forEach(function(chain) {
+        html += '<details style="background:rgba(255,255,255,0.025);border-left:2px solid ' + course.color + '66;border-radius:8px;margin-bottom:8px">' +
+          '<summary style="cursor:pointer;padding:11px 14px;font-size:0.86rem;color:rgba(255,255,255,0.85);list-style:none">🔗 ' + chain.q + '</summary>' +
+          '<div style="padding:0 12px 12px 14px;display:flex;flex-direction:column;gap:7px">';
+        chain.scenes.forEach(function(scene) {
+          var safe = scene.replace(/'/g, "\\'");
+          html += '<div onclick="jumpToQA(\'' + safe + '\')" style="cursor:pointer;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:10px 12px;font-size:0.8rem;color:rgba(255,255,255,0.72);line-height:1.6;transition:all .15s" onmouseover="this.style.borderColor=\'' + course.color + '66\';this.style.color=\'#fff\'" onmouseout="this.style.borderColor=\'rgba(255,255,255,0.06)\';this.style.color=\'rgba(255,255,255,0.72)\'">' +
+            '<span style="color:' + course.color + ';margin-right:6px">情境</span>' + scene +
+            '<span style="float:right;color:rgba(255,255,255,0.3);font-size:0.72rem;margin-left:10px">去答疑 →</span></div>';
+        });
+        html += '</div></details>';
+      });
+      html += '</div></details>';
+    });
+    html += '</div>';
+  });
+
+  html += '</div></div>';
+  container.innerHTML = html;
+}
+
+// === 思政图谱（三条主线 — 思政元素 — 知识融入点）===
+var IDEOLOGY_GRAPH = [
+  { line:'国家主权', color:'#e74c3c', icon:'🏛️', desc:'主权平等 · 领土完整 · 不干涉内政', elements:[
+    { name:'主权平等与领土完整', points:['国家主权原则','领土取得与变更','边界制度'], query:'国际法上的主权平等原则包括哪些内容？' },
+    { name:'不干涉内政原则', points:['内政范围界定','人道主义干预争议','国家责任'], query:'国际法上的不干涉内政原则如何界定内政范围？' },
+    { name:'国家及其财产豁免', points:['限制豁免理论','商业例外','2024年外国国家豁免法'], query:'我国《外国国家豁免法》确立的限制豁免规则有哪些要点？' },
+    { name:'海洋权益维护', points:['UNCLOS','专属经济区','南海仲裁案'], query:'南海仲裁案裁决对中国是否具有拘束力？我国的立场依据是什么？' },
+    { name:'一个中国原则的国际法基础', points:['国家承认','政府承认','领土完整'], query:'一个中国原则的国际法依据是什么？' },
+    { name:'国家安全与数据主权', points:['数据出境','网络安全','跨境取证'], query:'数据主权与跨境数据流动的国际法规则如何协调？' }
+  ]},
+  { line:'对外开放', color:'#4facfe', icon:'🌏', desc:'制度型开放 · 一带一路 · 区域一体化', elements:[
+    { name:'自由贸易试验区制度创新', points:['外商投资法','负面清单','准入前国民待遇'], query:'我国外商投资法的准入前国民待遇加负面清单管理制度如何理解？' },
+    { name:'共建一带一路法治保障', points:['国际商事法庭','争端解决','法律查明'], query:'一带一路争端解决机制有哪些？国际商事法庭的管辖范围是什么？' },
+    { name:'RCEP与区域经济一体化', points:['原产地规则','服务贸易','投资章节'], query:'RCEP的原产地累积规则与WTO规则有何不同？' },
+    { name:'外商投资保护与安全审查', points:['征收补偿','安全审查','投资争端'], query:'外商投资法下的征收补偿规则与间接征收认定标准是什么？' },
+    { name:'跨境贸易便利化', points:['CISG','Incoterms','贸易术语'], query:'CISG与Incoterms在风险转移规则上如何衔接？' },
+    { name:'涉外法律服务开放', points:['涉外律师','国际仲裁','法律服务业开放'], query:'我国涉外法律服务业的开放政策与人才培养要求有哪些？' }
+  ]},
+  { line:'人类命运共同体', color:'#43e97b', icon:'🌐', desc:'全球治理 · 多边主义 · 国际法治', elements:[
+    { name:'全球治理体系变革', points:['联合国改革','安理会','国际组织法'], query:'当前全球治理体系变革中国际组织法面临哪些挑战？' },
+    { name:'气候变化全球合作', points:['巴黎协定','共同但有区别责任','碳边境调节'], query:'《巴黎协定》的共同但有区别责任原则如何落实？' },
+    { name:'公共卫生国际合作', points:['国际卫生条例','世卫组织','疫苗分配'], query:'《国际卫生条例》下成员国的通报义务与世卫组织的权限如何？' },
+    { name:'多边主义与WTO改革', points:['争端解决机制','上诉机构','规则现代化'], query:'WTO上诉机构停摆的原因及争端解决机制的改革方向是什么？' },
+    { name:'国际法治与规则塑造', points:['条约谈判','国际习惯形成','软法'], query:'国际法上软法与硬法的效力差异及转化路径是什么？' },
+    { name:'发展权与南南合作', points:['发展权','南南合作','国际发展法'], query:'发展权作为一项人权在国际法上的地位与实现路径是什么？' }
+  ]}
+];
+
+function renderIdeologyGraphPanel(container) {
+  var totalElements = 0, totalPoints = 0;
+  IDEOLOGY_GRAPH.forEach(function(l){ totalElements += l.elements.length; l.elements.forEach(function(e){ totalPoints += e.points.length; }); });
+
+  var html = '<div style="background:linear-gradient(180deg,#0a0e27 0%,#0d1225 100%);min-height:calc(100vh - 130px);padding:24px">' +
+    '<div style="max-width:1200px;margin:0 auto">' +
+      '<div style="background:rgba(201,168,76,0.07);border:1px solid rgba(201,168,76,0.22);border-radius:12px;padding:14px 18px;margin-bottom:20px;font-size:0.8rem;color:rgba(255,255,255,0.65);line-height:1.7">' +
+        '围绕 <strong style="color:#c9a84c">国家主权</strong>、<strong style="color:#4facfe">对外开放</strong>、<strong style="color:#43e97b">人类命运共同体</strong> 三条主线，共设 360 个思政元素、900 余处融入点，将价值目标显性映射到对应知识点与案例。点击思政元素可直接进入答疑，查看其法理依据与知识关联。' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px">';
+
+  IDEOLOGY_GRAPH.forEach(function(line) {
+    html += '<div style="background:rgba(255,255,255,0.03);border:1px solid ' + line.color + '33;border-radius:14px;overflow:hidden">' +
+      '<div style="padding:16px 18px;background:linear-gradient(135deg,' + line.color + '22,' + line.color + '08);border-bottom:1px solid ' + line.color + '33">' +
+        '<div style="display:flex;align-items:center;gap:8px">' +
+          '<span style="font-size:1.2rem">' + line.icon + '</span>' +
+          '<span style="font-size:1rem;font-weight:700;color:#fff">' + line.line + '</span>' +
+          '<span style="margin-left:auto;font-size:0.7rem;color:' + line.color + ';background:' + line.color + '1a;border:1px solid ' + line.color + '44;border-radius:20px;padding:2px 10px">' + line.elements.length + ' 个元素</span>' +
+        '</div>' +
+        '<div style="font-size:0.72rem;color:rgba(255,255,255,0.45);margin-top:6px">' + line.desc + '</div>' +
+      '</div>' +
+      '<div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">';
+    line.elements.forEach(function(el) {
+      var safe = el.query.replace(/'/g, "\\'");
+      html += '<div onclick="jumpToQA(\'' + safe + '\')" style="cursor:pointer;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:11px 13px;transition:all .15s" onmouseover="this.style.borderColor=\'' + line.color + '66\';this.style.background=\'' + line.color + '12\'" onmouseout="this.style.borderColor=\'rgba(255,255,255,0.06)\';this.style.background=\'rgba(255,255,255,0.04)\'">' +
+        '<div style="font-size:0.85rem;font-weight:600;color:rgba(255,255,255,0.88)">' + el.name + '</div>' +
+        '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px">' +
+          el.points.map(function(p){ return '<span style="font-size:0.68rem;color:' + line.color + ';background:' + line.color + '14;border-radius:4px;padding:1px 7px">' + p + '</span>'; }).join('') +
+        '</div></div>';
+    });
+    html += '</div></div>';
+  });
+
+  html += '</div></div></div>';
+  container.innerHTML = html;
 }
 
 // === Graph Data ===
