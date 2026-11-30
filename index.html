@@ -54,7 +54,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
   </style>
-  <link rel="stylesheet" href="styles.min.css?v=20261130a">
+  <link rel="stylesheet" href="styles.min.css?v=20261130b">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -87,8 +87,8 @@
       </div>
       <form id="loginForm" onsubmit="return handleSupabaseLogin(event)">
         <div class="login-field">
-          <label for="loginEmail">邮箱</label>
-          <input type="email" id="loginEmail" placeholder="请输入邮箱" required autocomplete="email">
+          <label for="loginAccount">学号 / 工号</label>
+          <input type="text" id="loginAccount" placeholder="如 20230101 或 wangls" required autocomplete="username">
         </div>
         <div class="login-field">
           <label for="loginPassword">密码</label>
@@ -96,30 +96,35 @@
         </div>
         <div class="login-error" id="loginError"></div>
         <button type="submit" class="login-btn" id="loginBtn">登 录</button>
+        <div style="text-align:center;font-size:0.74rem;color:#8a93a6;margin-top:10px">忘记密码请联系任课教师在后台重置</div>
       </form>
       <form id="registerForm" style="display:none" onsubmit="return handleSupabaseRegister(event)">
         <div class="login-field">
-          <label for="regName">姓名</label>
-          <input type="text" id="regName" placeholder="请输入姓名" required autocomplete="name">
-        </div>
-        <div class="login-field">
-          <label for="regStudentId">学号</label>
-          <input type="text" id="regStudentId" placeholder="请输入学号" required autocomplete="off">
-        </div>
-        <div class="login-field">
-          <label for="regEmail">邮箱</label>
-          <input type="email" id="regEmail" placeholder="请输入邮箱" required autocomplete="email">
-        </div>
-        <div class="login-field">
-          <label for="regRole">角色</label>
-          <select id="regRole">
+          <label for="regRole">身份</label>
+          <select id="regRole" onchange="onRegRoleChange()">
             <option value="student">学生</option>
             <option value="teacher">教师</option>
           </select>
         </div>
         <div class="login-field">
+          <label for="regName">姓名</label>
+          <input type="text" id="regName" placeholder="请输入真实姓名" required autocomplete="name">
+        </div>
+        <div class="login-field">
+          <label for="regStudentId">学号 / 工号</label>
+          <input type="text" id="regStudentId" placeholder="3-20位字母或数字，注册后作为登录账号" required autocomplete="off">
+        </div>
+        <div class="login-field">
           <label for="regPassword">密码</label>
-          <input type="password" id="regPassword" placeholder="至少6位密码" required minlength="6" autocomplete="new-password">
+          <input type="password" id="regPassword" placeholder="至少6位" required minlength="6" autocomplete="new-password">
+        </div>
+        <div class="login-field">
+          <label for="regClassCode" id="regClassLabel">班级码（向老师索取，可留空）</label>
+          <input type="text" id="regClassCode" placeholder="如 SGF-2026-1，不知道可留空" autocomplete="off">
+        </div>
+        <div class="login-field" id="regInviteField" style="display:none">
+          <label for="regTeacherCode">教师邀请码</label>
+          <input type="text" id="regTeacherCode" placeholder="向平台管理员索取" autocomplete="off">
         </div>
         <div class="login-error" id="registerError"></div>
         <button type="submit" class="login-btn" id="registerBtn">注 册</button>
@@ -176,7 +181,7 @@
     <footer class="app-footer" id="appFooter"></footer>
   </div>
   
-    <script src="app.min.js?v=20261130a"></script>
+    <script src="app.min.js?v=20261130b"></script>
 
 
 

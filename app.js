@@ -22,8 +22,9 @@ var _sbConfigured = false;
 
 function _sbInit() {
   try {
-    var url = localStorage.getItem('supabase_url') || '';
-    var key = localStorage.getItem('supabase_anon_key') || '';
+    // 默认使用平台内置的公共配置（anon key 本身可公开），学生/教师无需任何配置即可同步
+    var url = localStorage.getItem('supabase_url') || SUPABASE_URL;
+    var key = localStorage.getItem('supabase_anon_key') || SUPABASE_ANON_KEY;
     if (!url || !key) { _sbConfigured = false; return; }
     if (typeof window.supabase !== 'undefined' && window.supabase.createClient) {
       _sbClient = window.supabase.createClient(url, key);
@@ -2489,46 +2490,44 @@ function initDemoData(user) {
 }
 
 // Supabase 登录
-async function handleSupabaseLogin(e) {
-  e.preventDefault();
-  if (!sbAuthClient) { alert('系统初始化中，请稍后再试'); return false; }
-  var email = document.getElementById('loginEmail').value.trim();
-  var password = document.getElementById('loginPassword').value;
-  var errorEl = document.getElementById('loginError');
-  var btn = document.getElementById('loginBtn');
-  errorEl.style.display = 'none';
-  btn.textContent = '登录中...';
-  btn.disabled = true;
+// === 账号体系：学号/工号 + 密码（内部映射为合成邮箱，免邮箱验证） ===
+var ACCOUNT_DOMAINS = { student: 'stu.sanguofa.app', teacher: 'tch.sanguofa.app' };
+var TEACHER_INVITE_CODE = 'SGF2026';   // 教师注册邀请码，可自行修改
 
-  var result = await sbAuthClient.auth.signInWithPassword({ email: email, password: password });
-  var data = result.data;
-  var error = result.error;
+function accountToEmail(account, role) {
+  var clean = String(account || '').toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  return clean + '@' + (role === 'teacher' ? ACCOUNT_DOMAINS.teacher : ACCOUNT_DOMAINS.student);
+}
+function emailToAccount(email) {
+  var m = String(email || '').match(/^([^@]+)@(stu|tch)\.sanguofa\.app$/i);
+  return m ? m[1] : (email || '');
+}
+function onRegRoleChange() {
+  var roleEl = document.getElementById('regRole');
+  if (!roleEl) return;
+  var role = roleEl.value;
+  var inviteField = document.getElementById('regInviteField');
+  var classLabel = document.getElementById('regClassLabel');
+  var classInput = document.getElementById('regClassCode');
+  if (inviteField) inviteField.style.display = role === 'teacher' ? 'block' : 'none';
+  if (classLabel) classLabel.textContent = role === 'teacher' ? '我的班级码（自定，学生用它加入你的班）' : '班级码（向老师索取，可留空）';
+  if (classInput) classInput.placeholder = role === 'teacher' ? '如 SGF-2026-1' : '如 SGF-2026-1，不知道可留空';
+}
 
-  btn.textContent = '登 录';
-  btn.disabled = false;
-
-  if (error) {
-    var msg = '登录失败';
-    if (error.message && error.message.indexOf('Invalid login credentials') >= 0) {
-      msg = '邮箱或密码错误';
-    } else if (error.message && error.message.indexOf('Email not confirmed') >= 0) {
-      msg = '邮箱未验证，请检查邮箱后重试';
-    } else {
-      msg = error.message || msg;
-    }
-    errorEl.textContent = msg;
-    errorEl.style.display = 'block';
-    return false;
-  }
-
-  var user = data.user;
+// 登录/注册成功后统一处理
+function _afterAuthSuccess(user, fallback) {
   var metadata = user.user_metadata || {};
+  var fb = fallback || {};
+  var account = metadata.studentId || emailToAccount(user.email);
   var currentUser = {
     id: user.id,
-    email: email,
-    studentId: metadata.studentId || '',
-    name: metadata.name || email,
-    role: metadata.role || 'student',
+    email: user.email,
+    account: account,
+    studentId: account,
+    name: metadata.name || fb.name || account,
+    role: metadata.role || fb.role || 'student',
+    classCode: metadata.classCode || fb.classCode || '',
+    className: metadata.className || '',
     loginTime: new Date().toISOString()
   };
   localStorage.setItem('sanguofa_current_user', JSON.stringify(currentUser));
@@ -2536,106 +2535,165 @@ async function handleSupabaseLogin(e) {
   AppState.isGuest = false;
   AppState.isTeacherMode = (currentUser.role === 'teacher');
 
-  // Initialize demo data (favorites, debates) for demo accounts
-  try { initDemoData(currentUser); } catch(e) { console.warn('[DemoData] init error in login:', e); }
+  try { initDemoData(currentUser); } catch(e) { console.warn('[DemoData] init error:', e); }
 
-  // Record in teacher students registry
-  var registry = [];
+  // 本机学生登记（离线也能看到）
   try {
-    var raw = localStorage.getItem('sanguofa_student_registry');
-    if (raw) registry = JSON.parse(raw);
-  } catch(ex) {}
-  var existing = registry.find(function(r) { return r.studentId === currentUser.studentId; });
-  if (existing) {
-    existing.name = currentUser.name;
-    existing.role = currentUser.role;
-    existing.lastActive = new Date().toISOString();
-  } else {
-    registry.push({
-      studentId: currentUser.studentId,
-      name: currentUser.name,
-      role: currentUser.role,
-      loginTime: currentUser.loginTime,
-      lastActive: new Date().toISOString()
-    });
-  }
-  localStorage.setItem('sanguofa_student_registry', JSON.stringify(registry));
+    var registry = JSON.parse(localStorage.getItem('sanguofa_student_registry') || '[]');
+    var existing = registry.find(function(r) { return r.studentId === currentUser.studentId; });
+    if (existing) {
+      existing.name = currentUser.name; existing.role = currentUser.role;
+      existing.classCode = currentUser.classCode; existing.lastActive = new Date().toISOString();
+    } else {
+      registry.push({ studentId: currentUser.studentId, name: currentUser.name, role: currentUser.role,
+        classCode: currentUser.classCode, loginTime: currentUser.loginTime, lastActive: new Date().toISOString() });
+    }
+    localStorage.setItem('sanguofa_student_registry', JSON.stringify(registry));
+  } catch(e) {}
 
-  // Close login modal and switch to main app
-  try { _sbTrackEvent('login', '系统', { name: currentUser.name, role: currentUser.role }); } catch(e) { console.warn('[Track] login event error:', e); }
+  try { _sbTrackEvent('login', '系统', { name: currentUser.name, role: currentUser.role, classCode: currentUser.classCode }); } catch(e) {}
+  try { _sbSyncRoster(); } catch(e) {}
+
   closeLoginModal();
   startApp();
-  return false;
+  return currentUser;
 }
 
-// Supabase 注册
-async function handleSupabaseRegister(e) {
+async function handleSupabaseLogin(e) {
   e.preventDefault();
   if (!sbAuthClient) { alert('系统初始化中，请稍后再试'); return false; }
-  var name = document.getElementById('regName').value.trim();
-  var studentId = document.getElementById('regStudentId').value.trim();
-  var email = document.getElementById('regEmail').value.trim();
-  var role = document.getElementById('regRole').value;
-  var password = document.getElementById('regPassword').value;
-  var errorEl = document.getElementById('registerError');
-  var btn = document.getElementById('registerBtn');
+  var account = (document.getElementById('loginAccount').value || '').trim();
+  var password = document.getElementById('loginPassword').value;
+  var errorEl = document.getElementById('loginError');
+  var btn = document.getElementById('loginBtn');
   errorEl.style.display = 'none';
-  btn.textContent = '注册中...';
+  btn.textContent = '登录中...';
   btn.disabled = true;
 
-  var result = await sbAuthClient.auth.signUp({
-    email: email,
-    password: password,
-    options: {
-      data: { name: name, studentId: studentId, role: role }
-    }
-  });
-  var data = result.data;
-  var error = result.error;
+  var candidates = account.indexOf('@') >= 0 ? [account]
+    : [accountToEmail(account, 'student'), accountToEmail(account, 'teacher')];
+  var data = null, lastErr = null;
+  for (var i = 0; i < candidates.length; i++) {
+    var res = await sbAuthClient.auth.signInWithPassword({ email: candidates[i], password: password });
+    if (!res.error) { data = res.data; lastErr = null; break; }
+    lastErr = res.error;
+    if ((res.error.message || '').indexOf('Invalid login credentials') < 0) break;
+  }
 
-  btn.textContent = '注 册';
+  btn.textContent = '登 录';
   btn.disabled = false;
 
-  if (error) {
-    var msg = '注册失败';
-    if (error.message && error.message.indexOf('already registered') >= 0) {
-      msg = '该邮箱已被注册，请直接登录';
-    } else if (error.message && error.message.indexOf('Password') >= 0) {
-      msg = error.message;
-    } else {
-      msg = error.message || msg;
-    }
+  if (lastErr || !data || !data.user) {
+    var msg = '学号/工号或密码错误';
+    if (lastErr && (lastErr.message || '').indexOf('Email not confirmed') >= 0) msg = '账号未激活，请联系任课教师';
+    else if (lastErr && lastErr.message && (lastErr.message || '').indexOf('Invalid login credentials') < 0) msg = lastErr.message;
     errorEl.textContent = msg;
     errorEl.style.display = 'block';
     return false;
   }
 
-  // 注册成功
-  if (data.session) {
-    // 直接获得session（邮箱验证未启用时）
-    var user = data.user;
-    var currentUser = {
-      id: user.id,
-      email: email,
-      studentId: studentId,
-      name: name,
-      role: role,
-      loginTime: new Date().toISOString()
-    };
-    localStorage.setItem('sanguofa_current_user', JSON.stringify(currentUser));
-    AppState.currentUser = currentUser;
-    AppState.isGuest = false;
-    AppState.isTeacherMode = (role === 'teacher');
-    closeLoginModal();
-    startApp();
+  _afterAuthSuccess(data.user, null);
+  return false;
+}
+
+async function handleSupabaseRegister(e) {
+  e.preventDefault();
+  if (!sbAuthClient) { alert('系统初始化中，请稍后再试'); return false; }
+  var role = document.getElementById('regRole').value;
+  var name = (document.getElementById('regName').value || '').trim();
+  var sid = (document.getElementById('regStudentId').value || '').trim();
+  var pwd = document.getElementById('regPassword').value;
+  var classCode = (document.getElementById('regClassCode').value || '').trim().toUpperCase();
+  var inviteEl = document.getElementById('regTeacherCode');
+  var invite = inviteEl ? inviteEl.value.trim() : '';
+  var errorEl = document.getElementById('registerError');
+  var btn = document.getElementById('registerBtn');
+
+  function showErr(m) { errorEl.textContent = m; errorEl.style.color = '#d32f2f'; errorEl.style.display = 'block'; }
+
+  errorEl.style.display = 'none';
+  if (!name) { showErr('请填写姓名'); return false; }
+  if (!/^[A-Za-z0-9_-]{3,20}$/.test(sid)) { showErr('学号/工号需为 3-20 位字母、数字或下划线'); return false; }
+  if (pwd.length < 6) { showErr('密码至少 6 位'); return false; }
+  if (role === 'teacher' && invite.toUpperCase() !== TEACHER_INVITE_CODE) { showErr('教师邀请码不正确，请联系平台管理员'); return false; }
+  if (role === 'teacher' && !classCode) { showErr('请填写你的班级码，学生用它加入你的班级'); return false; }
+
+  btn.textContent = '注册中...';
+  btn.disabled = true;
+
+  var res = await sbAuthClient.auth.signUp({
+    email: accountToEmail(sid, role),
+    password: pwd,
+    options: { data: { name: name, studentId: sid, role: role, classCode: classCode, className: classCode } }
+  });
+
+  btn.textContent = '注 册';
+  btn.disabled = false;
+
+  if (res.error) {
+    var m = res.error.message || '注册失败';
+    if (/already registered|already been registered/i.test(m)) m = '该' + (role === 'teacher' ? '工号' : '学号') + '已注册，请直接登录';
+    showErr(m);
+    return false;
+  }
+  if (res.data && res.data.session && res.data.user) {
+    _afterAuthSuccess(res.data.user, { name: name, role: role, classCode: classCode });
   } else {
-    // 需要邮箱验证
-    errorEl.textContent = '注册成功！请检查邮箱验证后登录。';
     errorEl.style.color = '#2e7d32';
-    errorEl.style.display = 'block';
-    setTimeout(function() { switchAuthTab('login'); }, 3000);
+    errorEl.textContent = '注册成功，请返回登录';
+    switchAuthTab('login');
   }
   return false;
+}
+
+// === 班级名册同步（基于 events 表，无需改数据库结构） ===
+async function _sbSyncRoster() {
+  if (!_sbConfigured || !_sbClient) return;
+  var u = AppState.currentUser;
+  if (!u || !u.studentId) return;
+  try {
+    await _sbClient.from('events').insert({
+      student_id: u.studentId,
+      event_type: 'roster',
+      module: 'roster',
+      payload: { name: u.name, role: u.role, classCode: u.classCode || '', className: u.className || '' },
+      created_at: new Date().toISOString()
+    });
+  } catch(e) { console.warn('[Roster] sync failed', e); }
+}
+
+async function _sbLoadClassRoster(classCode) {
+  if (!_sbConfigured || !_sbClient) return [];
+  try {
+    var r = await _sbClient.from('events').select('*').eq('module', 'roster').order('created_at', { ascending: false }).limit(1000);
+    var rows = (r && r.data) || [];
+    var map = {};
+    rows.forEach(function(row) {
+      var p = row.payload || {};
+      var sid = row.student_id;
+      if (!sid || map[sid]) return;
+      if (classCode && String(p.classCode || '').toUpperCase() !== String(classCode).toUpperCase()) return;
+      map[sid] = { studentId: sid, name: p.name || sid, role: p.role || 'student', classCode: p.classCode || '', lastActive: row.created_at };
+    });
+    return Object.keys(map).map(function(k) { return map[k]; });
+  } catch(e) { console.warn('[Roster] load failed', e); return []; }
+}
+
+// 加入/修改班级（学生与教师通用）
+async function joinClass() {
+  var inp = document.getElementById('joinClassInput');
+  var code = ((inp && inp.value) || '').trim().toUpperCase();
+  if (!code) { alert('请输入班级码'); return; }
+  if (!sbAuthClient) { alert('系统初始化中，请稍后再试'); return; }
+  var res = await sbAuthClient.auth.updateUser({ data: { classCode: code, className: code } });
+  if (res.error) { alert('加入失败：' + res.error.message); return; }
+  AppState.currentUser.classCode = code;
+  AppState.currentUser.className = code;
+  localStorage.setItem('sanguofa_current_user', JSON.stringify(AppState.currentUser));
+  try { await _sbSyncRoster(); } catch(e) {}
+  if (AppState.currentUser.role === 'teacher') { renderProfile(); }
+  else { renderProfile(); }
+  alert('已加入班级：' + code);
 }
 
 // 检查 Supabase 登录状态
@@ -2894,8 +2952,14 @@ function renderProfile() {
     + '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
     + '<span style="font-size:1.4rem;font-weight:700;color:#fff">' + name + '</span>'
     + '<span style="background:' + roleColor + ';color:#fff;padding:2px 12px;border-radius:20px;font-size:0.75rem;font-weight:600">' + roleLabel + '</span>'
+    + (user.classCode ? '<span style="background:rgba(255,255,255,0.22);color:#fff;padding:2px 12px;border-radius:20px;font-size:0.75rem;font-weight:600">' + user.classCode + '</span>' : '')
     + '</div>'
-    + '<div style="color:rgba(255,255,255,0.7);font-size:0.85rem;margin-top:8px">学号: ' + studentId + ' | 登录时间: ' + loginTime + '</div>'
+    + '<div style="color:rgba(255,255,255,0.7);font-size:0.85rem;margin-top:8px">' + (role === 'teacher' ? '工号' : '学号') + ': ' + studentId + ' | 登录时间: ' + loginTime + '</div>'
+    + (user.classCode ? '' : '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+        + '<span style="color:rgba(255,255,255,0.85);font-size:0.8rem">' + (role === 'teacher' ? '设置你的班级码：' : '还没加入班级？输入班级码：') + '</span>'
+        + '<input id="joinClassInput" placeholder="如 SGF-2026-1" style="padding:6px 10px;border-radius:7px;border:none;font-size:0.8rem;width:150px">'
+        + '<button onclick="joinClass()" style="padding:6px 14px;border-radius:7px;border:none;background:#c9a84c;color:#fff;font-size:0.8rem;font-weight:600;cursor:pointer">' + (role === 'teacher' ? '设置' : '加入') + '</button>'
+        + '</div>')
     + '</div>'
     + '</div>'
     
@@ -3543,7 +3607,18 @@ function sendQuestion() {
   const aiEnabled = typeof DoubaoConfig !== 'undefined' && DoubaoConfig.isEnabled();
   // 立即显示"正在思考"动画，缩短人为等待（AI流式首字很快，本地检索几乎即时）
   showTypingIndicator();
+  // 知识库未就绪时，3 秒后把提示换成"正在加载知识库"，避免用户以为没反应
+  var _kbHintTimer = setTimeout(function() {
+    try {
+      var ready = (typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS && KB_CHUNKS.length > 50);
+      if (!ready) {
+        var el = document.querySelector('#typingMsg .xj-txt');
+        if (el) el.innerHTML = '知识库首次加载中（约 2.5MB），请稍候…';
+      }
+    } catch(e) {}
+  }, 3000);
   setTimeout(() => {
+    clearTimeout(_kbHintTimer);
     removeTypingIndicator();
     if (aiEnabled) {
       generateResponseWithAI(text).catch(e => { console.error('generateResponseWithAI error:', e); generateResponse(text).catch(e2 => console.error('generateResponse error:', e2)); });
@@ -6209,7 +6284,63 @@ function _renderTeacherStudentsTabContent(container, subTabsHtml, students, clou
         }).join('') +
       '</div>' +
     '</div>' +
+    '<div id="classRosterBlock"></div>' +
   '</div>';
+  renderClassRosterBlock();
+}
+
+// === 班级名册（跨设备汇总，基于 events.roster） ===
+async function renderClassRosterBlock() {
+  var box = document.getElementById('classRosterBlock');
+  if (!box) return;
+  var u = AppState.currentUser || {};
+  var code = u.classCode || '';
+
+  if (!code) {
+    box.innerHTML = '<div style="background:var(--bg-card);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);margin-top:16px">' +
+      '<h4 style="margin-bottom:10px;color:var(--primary)">🏫 我的班级</h4>' +
+      '<div style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:12px">还没有设置班级码。设置后，学生用同一个班级码注册即可自动进入你的班级。</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="joinClassInput" placeholder="如 SGF-2026-1" style="padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:0.85rem;width:180px">' +
+      '<button onclick="joinClass()" style="padding:8px 18px;border:none;background:var(--primary);color:#fff;border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer">设置班级码</button></div></div>';
+    return;
+  }
+
+  box.innerHTML = '<div style="background:var(--bg-card);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);margin-top:16px">' +
+    '<h4 style="margin-bottom:6px;color:var(--primary)">🏫 我的班级：' + code + '</h4>' +
+    '<div style="font-size:0.82rem;color:var(--text-secondary)">正在加载本班学生名单…</div></div>';
+
+  var list = await _sbLoadClassRoster(code);
+  var students = list.filter(function(s) { return s.role !== 'teacher'; });
+
+  var rowsHtml = students.length
+    ? students.map(function(st) {
+        var t = st.lastActive ? new Date(st.lastActive).toLocaleString('zh-CN') : '-';
+        return '<tr><td>' + st.studentId + '</td><td>' + st.name + '</td><td>' + t + '</td></tr>';
+      }).join('')
+    : '<tr><td colspan="3" style="text-align:center;color:var(--text-light);padding:18px">还没有学生加入。把班级码「' + code + '」发给学生，他们注册时填写即可自动进入。</td></tr>';
+
+  box.innerHTML = '<div style="background:var(--bg-card);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);margin-top:16px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
+      '<div><h4 style="margin:0;color:var(--primary)">🏫 我的班级：' + code + '（' + students.length + ' 人）</h4>' +
+      '<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:4px">学生注册时填写此班级码即自动加入；此处只显示本班学生</div></div>' +
+      '<div style="display:flex;gap:8px">' +
+        '<button onclick="copyClassCode(\'' + code + '\')" style="padding:7px 14px;border:1px solid var(--border);background:#fff;border-radius:8px;font-size:0.8rem;cursor:pointer">📋 复制班级码</button>' +
+        '<button onclick="renderClassRosterBlock()" style="padding:7px 14px;border:none;background:var(--primary);color:#fff;border-radius:8px;font-size:0.8rem;cursor:pointer">🔄 刷新</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="teacher-table-wrap"><table class="teacher-table"><thead><tr><th>学号</th><th>姓名</th><th>最近登录</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+  '</div>';
+}
+
+function copyClassCode(code) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(function() { alert('班级码已复制：' + code); });
+    } else {
+      var ta = document.createElement('textarea'); ta.value = code; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove(); alert('班级码已复制：' + code);
+    }
+  } catch(e) { alert('班级码：' + code); }
 }
 
 // Export Supabase data as CSV
@@ -9389,10 +9520,17 @@ function renderKGBody() {
 // 从图谱跳转到智能答疑并自动提问
 function jumpToQA(question) {
   if (typeof showPage === 'function') showPage('qa');
-  setTimeout(function() {
+  try { if (typeof _kbEnsure === 'function') _kbEnsure(); } catch(e) {}
+  var tries = 0;
+  (function waitAndAsk() {
     var inp = document.getElementById('qaInput');
-    if (inp) { inp.value = question; if (typeof sendQuestion === 'function') sendQuestion(); }
-  }, 260);
+    if (inp) {
+      inp.value = question;
+      if (typeof sendQuestion === 'function') sendQuestion();
+      return;
+    }
+    if (++tries < 12) setTimeout(waitAndAsk, 150);
+  })();
 }
 
 function renderKGCanvasPanel(container) {
