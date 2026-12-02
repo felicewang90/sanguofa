@@ -356,7 +356,10 @@ function closeSupabaseSettings() {
   // 知识库（约 2.5MB）改为按需加载：首屏不再抢占带宽，
   // 首次真正检索时才下载；首页渲染完会在浏览器空闲时后台预取。
   let _kbReady = null;
+  let _kbFailed = false;
   function _kbEnsure() {
+    if (_kbReady && !_kbFailed) return _kbReady;
+    if (_kbFailed) { _kbReady = null; _kbFailed = false; }
     if (_kbReady) return _kbReady;
     try {
       _kbReady = loadKBData();
@@ -368,6 +371,8 @@ function closeSupabaseSettings() {
       console.log("知识库加载成功，共", KB_CHUNKS ? KB_CHUNKS.length : 'pending', "个知识块");
     }).catch(e => {
       console.error("KB init failed:", e);
+      _kbFailed = true;
+      if (document.getElementById('kb-error-banner')) return;
       const banner = document.createElement('div');
       banner.id = 'kb-error-banner';
       banner.style.cssText = 'position:fixed;top:64px;left:0;right:0;z-index:9999;background:#dc3545;color:white;text-align:center;padding:10px;font-size:0.85rem;cursor:pointer';
@@ -6588,16 +6593,30 @@ function prepSearch() {
     return;
   }
 
-  var kbReady = (typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS && KB_CHUNKS.length > 50);
-  if (!kbReady) {
+  var kbLen = (typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS) ? KB_CHUNKS.length : 0;
+  if (kbLen <= 50) {
+    // 未就绪：主动触发加载（若之前失败过会自动重试），并持续等待
     try { if (typeof _kbEnsure === 'function') _kbEnsure(); } catch (e) {}
-    if (_prepState.attempts < 25) {
-      _prepState.attempts++;
-      if (statusEl) statusEl.innerHTML = '<span style="color:var(--warning)">知识库首次加载中（约 2.5MB），正在准备检索…（' + _prepState.attempts + '）</span>';
-      setTimeout(prepSearch, 1200);
+    _prepState.attempts++;
+    var waited = Math.round(_prepState.attempts * 1.5);
+    var splitVars = ['KB_CHUNKS_PUB1','KB_CHUNKS_PUB2','KB_CHUNKS_PRIV','KB_CHUNKS_ECON1','KB_CHUNKS_ECON2','KB_CHUNKS_POLITICS'];
+    var loadedN = splitVars.filter(function (v) { return typeof window[v] !== 'undefined' && window[v]; }).length;
+    if (_prepState.attempts <= 60) {
+      if (statusEl) statusEl.innerHTML =
+        '<span style="color:var(--warning)">⏳ 知识库首次加载中（约 2.5MB，视网络需 10—60 秒）已下载 ' + loadedN + '/6 个分片，等待 ' + waited + ' 秒…</span>' +
+        '<div style="margin-top:6px;font-size:0.74rem;color:var(--text-secondary);line-height:1.8">加载完成后会自动检索，不用重复点击。' +
+          '<span onclick="prepResetKb()" style="color:var(--primary);cursor:pointer;text-decoration:underline;margin:0 8px">重新加载知识库</span>' +
+          '｜ 赶时间可<span onclick="prepGenerateNoMaterial()" style="color:var(--primary);cursor:pointer;text-decoration:underline;margin:0 4px">先按问题链生成框架版</span>' +
+        '</div>';
+      setTimeout(prepSearch, 1500);
       return;
     }
-    if (statusEl) statusEl.innerHTML = '<span style="color:var(--danger)">知识库加载超时，请刷新页面重试</span>';
+    if (statusEl) statusEl.innerHTML =
+      '<span style="color:var(--danger)">知识库加载超时（已等 ' + waited + ' 秒）。</span>' +
+      '<div style="margin-top:6px;font-size:0.76rem;line-height:1.7">' +
+        '<span onclick="prepResetKb()" style="color:var(--primary);cursor:pointer;text-decoration:underline">点这里重新加载</span>' +
+        '，或<span onclick="prepGenerateNoMaterial()" style="color:var(--primary);cursor:pointer;text-decoration:underline">不等知识库，先按问题链生成框架版任务</span>' +
+        '（不含库内材料摘录，可直接下发）。</div>';
     return;
   }
   _prepState.attempts = 0;
@@ -6621,9 +6640,39 @@ function prepSearch() {
     statusEl.innerHTML = '命中 <strong>' + list.length + '</strong> 条' +
       (_prepState.course ? '｜' + _prepState.course : '') +
       (group ? '｜' + group.label : '') +
-      '<span style="color:var(--text-secondary)">（从 ' + raw.length + ' 条候选中筛选）</span>';
+      '<span style="color:var(--text-secondary)">（知识库 ' + kbLen + ' 块，从 ' + raw.length + ' 条候选中筛选）</span>';
   }
   prepRenderResults();
+}
+
+// 手动重置知识库加载状态并重试
+function prepResetKb() {
+  _prepState.attempts = 0;
+  try {
+    if (typeof _kbFailed !== 'undefined') { _kbFailed = false; }
+    if (typeof _kbReady !== 'undefined') { _kbReady = null; }
+  } catch (e) {}
+  try { if (typeof _kbEnsure === 'function') _kbEnsure(); } catch (e) {}
+  prepSearch();
+}
+
+// 知识库未就绪时的降级：只按问题链生成框架版（无库内材料）
+function prepGenerateNoMaterial() {
+  var sel = document.getElementById('prepChain');
+  var key = sel ? sel.value : '';
+  if (!key) { showToast('请先在右侧选择一条问题链'); return; }
+  var chain = prepGetChain(key);
+  if (!chain) { showToast('问题链读取失败，请刷新重试'); return; }
+  var stub = [{ t: '（未附库内材料，请教师补充）', s: '待补充', f: '', x: '' }];
+  _prepState.chainKey = key;
+  _prepState.packs = {
+    basic: prepBuildPack('basic', chain, stub),
+    advanced: prepBuildPack('advanced', chain, stub),
+    challenge: prepBuildPack('challenge', chain, stub)
+  };
+  _prepState.version = 'basic';
+  prepRenderPreview();
+  showToast('已生成框架版，可补充材料后重新生成');
 }
 
 function prepRenderResults() {
@@ -7045,6 +7094,17 @@ function renderTeacherPrepTab(container, subTabsHtml) {
   prepRenderChainOptions();
   prepRenderBasket();
   prepRenderPacks();
+
+  // 进入备课工作台就提前加载知识库，并显示当前状态
+  var kbLenNow = (typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS) ? KB_CHUNKS.length : 0;
+  var stEl = document.getElementById('prepStatus');
+  if (kbLenNow > 50) {
+    if (stEl) stEl.innerHTML = '<span style="color:var(--success,#2e9e5b)">✅ 知识库已就绪（' + kbLenNow + ' 块），输入检索词即可</span>';
+  } else {
+    if (stEl) stEl.innerHTML = '<span style="color:var(--warning)">⏳ 正在后台加载知识库…加载完成后可直接检索</span>';
+    try { if (typeof _kbEnsure === 'function') _kbEnsure(); } catch (e) {}
+    _prepState.attempts = 0;
+  }
   if (_prepState.q) {
     var qi = document.getElementById('prepQuery');
     if (qi) qi.value = _prepState.q;
