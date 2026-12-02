@@ -219,6 +219,14 @@ function closeSupabaseSettings() {
   // Knowledge base: split into 6 files, loaded in parallel
   var KB_VERSION = '20260908a'; // 固定版本：URL稳定可被浏览器强缓存；更新知识库后改此号
   let KB_CHUNKS = null;
+  // 资源基址：优先 CDN（jsDelivr 国内可达镜像），失败回退本站
+  function _assetBases() {
+    var b = (typeof window !== 'undefined' && window.__ASSET_BASE__) ? window.__ASSET_BASE__ : '';
+    var list = [];
+    if (b) list.push(b);
+    list.push('');
+    return list;
+  }
   function loadKBData() {
     // Backwards compat: if single file already loaded
     if (typeof KB_CHUNKS_RAW !== 'undefined' && KB_CHUNKS_RAW) {
@@ -246,17 +254,19 @@ function closeSupabaseSettings() {
     ];
 
     function loadFile(fileObj, maxRetries) {
-      maxRetries = maxRetries || 2;
+      const bases = _assetBases();
+      maxRetries = maxRetries || (bases.length > 1 ? bases.length * 2 : 2);
       return new Promise((resolve, reject) => {
         let attempt = 0;
+        let bi = 0;
         function tryLoad() {
           attempt++;
           let settled = false;
           const timeout = setTimeout(() => {
             if (!settled) { settled = true; retryOrReject(); }
-          }, 45000);
+          }, 25000);
           const s = document.createElement('script');
-          s.src = fileObj.name + '?v=' + KB_VERSION + '&r=' + attempt;
+          s.src = bases[bi] + fileObj.name + '?v=' + KB_VERSION + '&r=' + attempt;
           s.onload = () => {
             if (settled) return;
             clearTimeout(timeout);
@@ -275,6 +285,7 @@ function closeSupabaseSettings() {
             retryOrReject();
           };
           function retryOrReject() {
+            if (bases.length > 1) bi = (bi + 1) % bases.length;
             if (attempt < maxRetries) {
               console.log('[KB] Retrying ' + fileObj.name + ' (attempt ' + attempt + '/' + maxRetries + ')');
               setTimeout(tryLoad, 500);
@@ -300,12 +311,14 @@ function closeSupabaseSettings() {
       function _loadRawFallback() {
         return new Promise((resolve) => {
           let attempt = 0;
+          let bi = 0;
+          const bases = _assetBases();
           function tryLoad() {
             attempt++;
             let done = false;
-            const timer = setTimeout(() => { if (!done) { done = true; retry(); } }, 30000);
+            const timer = setTimeout(() => { if (!done) { done = true; retry(); } }, 25000);
             const s = document.createElement('script');
-            s.src = 'kb-data-raw.js?v=' + KB_VERSION + '&r=' + attempt;
+            s.src = bases[bi] + 'kb-data-raw.js?v=' + KB_VERSION + '&r=' + attempt;
             s.onload = () => {
               if (done) return;
               clearTimeout(timer); done = true;
@@ -315,6 +328,7 @@ function closeSupabaseSettings() {
             };
             s.onerror = () => { if (!done) { clearTimeout(timer); done = true; retry(); } };
             function retry() {
+              if (bases.length > 1) bi = (bi + 1) % bases.length;
               if (attempt < 3) { console.warn('[KB] 全量备份第' + attempt + '次失败，重试...'); setTimeout(tryLoad, 800); }
               else { console.error('[KB] 全量备份3次均失败'); resolve(false); }
             }
@@ -2727,7 +2741,7 @@ async function checkAuthState() {
 }
 
 // 监听 auth 状态变化
-if (typeof window.supabase !== 'undefined') {
+{
   (function setupAuthListener() {
     if (sbAuthClient) {
       sbAuthClient.auth.onAuthStateChange(function(event, session) {
