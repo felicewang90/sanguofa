@@ -54,8 +54,60 @@
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
   </style>
-  <link rel="stylesheet" href="styles.min.css?v=20261130b">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- 资源加载：优先国内可达的 jsDelivr 镜像，失败自动回退本站（GitHub Pages 国内下载极慢） -->
+  <script>
+  (function () {
+    var V = '20261130e';
+    var CDN = [
+      'https://testingcf.jsdelivr.net/gh/felicewang90/sanguofa@2330902543927c7cd512e257e48e2389f6788028/',
+      'https://gcore.jsdelivr.net/gh/felicewang90/sanguofa@2330902543927c7cd512e257e48e2389f6788028/',
+      'https://cdn.jsdelivr.net/gh/felicewang90/sanguofa@2330902543927c7cd512e257e48e2389f6788028/',
+      ''
+    ];
+    window.__ASSET_BASE__ = CDN[0];
+
+    // 1) 样式
+    (function css(i) {
+      if (i >= CDN.length) return;
+      var l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = CDN[i] + 'styles.min.css?v=' + V;
+      l.onerror = function () { css(i + 1); };
+      document.head.appendChild(l);
+    })(0);
+
+    // 2) Supabase SDK（认证需要，异步并行，不阻塞主程序）
+    (function sb() {
+      var list = [
+        'https://testingcf.jsdelivr.net/npm/@supabase/supabase-js@2',
+        'https://gcore.jsdelivr.net/npm/@supabase/supabase-js@2',
+        'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2'
+      ];
+      (function go(i) {
+        if (i >= list.length) { console.warn('[boot] supabase sdk unavailable'); return; }
+        var s = document.createElement('script');
+        s.src = list[i];
+        s.async = true;
+        s.onerror = function () { go(i + 1); };
+        document.head.appendChild(s);
+      })(0);
+    })();
+
+    // 3) 主程序（知识库分片复用同一个可用基址）
+    (function app(i) {
+      if (i >= CDN.length) return;
+      window.__ASSET_BASE__ = CDN[i];
+      var s = document.createElement('script');
+      s.src = CDN[i] + 'app.min.js?v=' + V;
+      s.onerror = function () {
+        if (CDN[i] === '') return;
+        window.__ASSET_BASE__ = '';
+        app(i + 1);
+      };
+      document.body.appendChild(s);
+    })(0);
+  })();
+  </script>
 </head>
 <body>
 
@@ -181,7 +233,7 @@
     <footer class="app-footer" id="appFooter"></footer>
   </div>
   
-    <script src="app.min.js?v=20261130d"></script>
+    <!-- app.min.js 由上方启动器按 CDN 优先级动态加载 -->
 
 
 
