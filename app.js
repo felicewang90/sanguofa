@@ -407,13 +407,20 @@ function closeSupabaseSettings() {
 
   // 首屏渲染完成后，利用浏览器空闲时间预取知识库，用户真正提问时已就绪
   function _kbPrefetch() {
-    var schedule = window.requestIdleCallback || window.requestAnimationFrame ||
-      function (cb) { return setTimeout(cb, 1200); };
-    try {
-      schedule(function () { try { _kbEnsure(); } catch (e) { console.warn('KB prefetch failed:', e); } });
-    } catch (e) {
-      setTimeout(function () { try { _kbEnsure(); } catch (e2) {} }, 1500);
-    }
+    // 知识库约 2.5MB：首屏资源加载完再预取，慢网/省流量模式直接跳过，避免抢带宽
+    var start = function () {
+      try {
+        var c = navigator.connection || {};
+        if (c.saveData || /slow-2g|2g/.test(c.effectiveType || '')) return;
+      } catch (e) {}
+      try { _kbEnsure(); } catch (e) { console.warn('KB prefetch failed:', e); }
+    };
+    var later = function () {
+      var schedule = window.requestIdleCallback || function (cb) { return setTimeout(cb, 1200); };
+      try { schedule(start); } catch (e) { setTimeout(start, 1500); }
+    };
+    if (document.readyState === 'complete') setTimeout(later, 5000);
+    else window.addEventListener('load', function () { setTimeout(later, 5000); });
   }
 
 
