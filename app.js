@@ -383,6 +383,7 @@ function closeSupabaseSettings() {
     }
     _kbReady.then(() => {
       console.log("知识库加载成功，共", KB_CHUNKS ? KB_CHUNKS.length : 'pending', "个知识块");
+      try { if (typeof fnInjectKB === 'function') fnInjectKB(); } catch (e) {}
     }).catch(e => {
       console.error("KB init failed:", e);
       _kbFailed = true;
@@ -4991,10 +4992,7 @@ function toggleDocFav(docId, btn) {
 }
 
 function toggleNewsFav(newsId, btn) {
-  var news = null;
-  for (var i = 0; i < MockData.zhijianNews.length; i++) {
-    if (MockData.zhijianNews[i].id === newsId) { news = MockData.zhijianNews[i]; break; }
-  }
+  var news = (typeof findNewsById === 'function') ? findNewsById(newsId) : null;
   if (!news) return;
   var newsCategory = (news.teachingNote && news.teachingNote.knowledgeTags && news.teachingNote.knowledgeTags.length > 0) ? news.teachingNote.knowledgeTags[0] : '涉外法治';
   toggleFavorite({
@@ -6581,7 +6579,8 @@ var PREP_TYPE_GROUPS = {
   'treaty': { label: '条约与公约', set: ['核心条约', '海牙公约'] },
   'law': { label: '中国立法', set: ['中国立法'] },
   'arb': { label: '仲裁规则', set: ['仲裁规则', '投资法', '贸易救济'] },
-  'book': { label: '教材与要点', set: ['教材原文', '教学要点', '重要论述', '文本'] }
+  'book': { label: '教材与要点', set: ['教材原文', '教学要点', '重要论述', '文本'] },
+  'frontier': { label: '前沿动态', set: ['前沿动态'] }
 };
 
 var PREP_QUICK = ['海事 仲裁', '纽约公约 承认与执行', '国家豁免', '投资仲裁 ICSID', '反倾销 补贴', 'CISG 货物买卖', '专属经济区', '涉外婚姻'];
@@ -7133,6 +7132,485 @@ function renderTeacherPrepTab(container, subTabsHtml) {
   }
 }
 
+// ============================================================
+// 涉外法治前沿动态 · 教师发布台 / 学生展示 / 备课与问答联动
+// 数据：本地 localStorage + 云端 Supabase events(module=frontier_news)，无需改库表
+// ============================================================
+var FN_KEY = 'sanguofa_frontier_news';
+var FN_MODULE = 'frontier_news';
+var FN_COURSES = ['国际公法', '国际私法', '国际经济法', '涉外法治思政'];
+var _fnState = { items: [], loaded: false, draft: [], parsed: false };
+
+function fnLocalLoad() {
+  try {
+    var raw = localStorage.getItem(FN_KEY);
+    if (raw) _fnState.items = JSON.parse(raw) || [];
+  } catch (e) { _fnState.items = []; }
+}
+
+function fnLocalSave() {
+  try { localStorage.setItem(FN_KEY, JSON.stringify(_fnState.items.slice(0, 300))); } catch (e) {}
+}
+
+function fnSb() { return (typeof _sbClient !== 'undefined' && _sbClient) ? _sbClient : null; }
+
+function fnPublished() {
+  return _fnState.items.filter(function (i) { return i && i.status !== 'off' && i.status !== 'deleted'; });
+}
+
+function fnIsNew(item) {
+  var t = Date.parse(item.createdAt || '');
+  return !!t && (Date.now() - t) < 3 * 86400000;
+}
+
+function fnNewsForDisplay() {
+  var list = fnPublished().map(function (n) {
+    return {
+      id: n.id,
+      title: n.title,
+      summary: n.summary || '',
+      source: n.source || '前沿动态',
+      sourceClass: n.sourceClass || 'source-npc',
+      date: n.date || '',
+      sourceURL: n.sourceURL || '',
+      teachingNote: n.teachingNote || { knowledgeTags: [n.course || '涉外法治'], suggestion: '', kbHint: '' },
+      _isNew: fnIsNew(n),
+      _cloud: true
+    };
+  });
+  return list.concat(MockData.zhijianNews || []);
+}
+
+function findNewsById(id) {
+  var p = fnPublished();
+  for (var i = 0; i < p.length; i++) { if (p[i].id === id) return p[i]; }
+  var base = MockData.zhijianNews || [];
+  for (var j = 0; j < base.length; j++) { if (base[j].id === id) return base[j]; }
+  return null;
+}
+
+// ---------- 云端读写 ----------
+function fnCloudInsert(items) {
+  var sb = fnSb();
+  if (!sb) return Promise.resolve(false);
+  var u = (typeof AppState !== 'undefined' && AppState.currentUser) || {};
+  var rows = items.map(function (it) {
+    return {
+      student_id: u.studentId || '',
+      event_type: 'frontier_news',
+      module: FN_MODULE,
+      payload: JSON.stringify(it),
+      created_at: new Date().toISOString()
+    };
+  });
+  return sb.from('events').insert(rows).then(function (r) {
+    if (r && r.error) throw r.error;
+    return true;
+  }).catch(function (e) {
+    console.warn('[Frontier] 云端写入失败（已存本地）', e);
+    return false;
+  });
+}
+
+function fnLoadFromCloud() {
+  var sb = fnSb();
+  if (!sb) { _fnState.loaded = true; fnInjectKB(); return Promise.resolve(false); }
+  return sb.from('events').select('*').eq('module', FN_MODULE).order('created_at', { ascending: true }).limit(400).then(function (r) {
+    var rows = (r && r.data) || [];
+    var map = {};
+    _fnState.items.forEach(function (i) { if (i && i.id) map[i.id] = i; });
+    rows.forEach(function (row) {
+      var p = row.payload;
+      if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = null; } }
+      if (p && p.id) {
+        if (!p.createdAt) p.createdAt = row.created_at || '';
+        map[p.id] = p;
+      }
+    });
+    _fnState.items = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+    fnLocalSave();
+    _fnState.loaded = true;
+    fnInjectKB();
+    return true;
+  }).catch(function (e) {
+    console.warn('[Frontier] 云端读取失败，用本地缓存', e);
+    _fnState.loaded = true;
+    fnInjectKB();
+    return false;
+  });
+}
+
+// ---------- 并入问答检索语料 ----------
+function fnInjectKB() {
+  if (typeof KB_CHUNKS === 'undefined' || !KB_CHUNKS || KB_CHUNKS.length === 0) return;
+  for (var i = KB_CHUNKS.length - 1; i >= 0; i--) {
+    if (KB_CHUNKS[i] && KB_CHUNKS[i]._fn) KB_CHUNKS.splice(i, 1);
+  }
+  var list = fnPublished();
+  list.forEach(function (n) {
+    var body = (n.summary || '');
+    if (n.teachingNote && n.teachingNote.suggestion) body += '\n课堂教学建议：' + n.teachingNote.suggestion;
+    if (n.date) body += '\n发布时间：' + n.date;
+    KB_CHUNKS.push({
+      t: n.title || '前沿动态',
+      c: n.course || '涉外法治思政',
+      s: '前沿动态',
+      f: n.source || '前沿动态',
+      x: body,
+      _fn: 1
+    });
+  });
+  if (list.length) console.log('[Frontier] 已并入问答语料 ' + list.length + ' 条前沿动态');
+}
+
+// ---------- 文本解析 ----------
+function fnStripMarks(s) {
+  return String(s || '')
+    .replace(/^[\s#>*\-•·—]+/, '')
+    .replace(/\*\*/g, '')
+    .replace(/^\d{1,2}[\.、)]\s*/, '')
+    .replace(/^[（(][\d一二三四五六七八九十]{1,3}[）)]\s*/, '')
+    .replace(/[：:]\s*$/, '')
+    .trim();
+}
+
+function fnParse(text) {
+  if (!text || !String(text).trim()) return [];
+  var raw = String(text).replace(/\r\n/g, '\n').replace(/[\u200b-\u200d\ufeff]/g, '');
+  var blocks = raw.split(/\n\s*\n+/).map(function (b) { return b.trim(); }).filter(Boolean);
+
+  if (blocks.length <= 1) {
+    var lines = (blocks[0] || '').split('\n');
+    var cur = [], out = [];
+    lines.forEach(function (ln) {
+      var isHead = /^\s*(?:#{1,6}\s|\d{1,2}[\.、)]\s|[（(]\d{1,2}[）)]\s|[一二三四五六七八九十]{1,3}[、.]\s)/.test(ln)
+        || /^\s*\*\*[^*]{6,80}\*\*\s*$/.test(ln);
+      if (isHead && cur.length) { out.push(cur.join('\n')); cur = []; }
+      cur.push(ln);
+    });
+    if (cur.length) out.push(cur.join('\n'));
+    if (out.length) blocks = out;
+  }
+
+  var srcMap = [
+    ['全国人民代表大会常务委员会', '全国人大', 'source-npc'], ['全国人大', '全国人大', 'source-npc'],
+    ['国务院', '国务院', 'source-npc'], ['司法部', '司法部', 'source-npc'],
+    ['外交部', '外交部', 'source-mfa'], ['商务部', '商务部', 'source-commerce'],
+    ['财政部', '财政部', 'source-npc'], ['最高人民法院', '最高法', 'source-court'],
+    ['最高法', '最高法', 'source-court'], ['最高人民检察院', '最高检', 'source-court'],
+    ['最高检', '最高检', 'source-court'], ['联合国', '联合国', 'source-mfa'],
+    ['WTO', '世贸组织', 'source-commerce'], ['世贸组织', '世贸组织', 'source-commerce'],
+    ['国际法院', '国际法院', 'source-court'], ['国际海洋法法庭', '国际海洋法法庭', 'source-court'],
+    ['ICSID', 'ICSID', 'source-commerce'], ['贸仲', '贸仲', 'source-commerce'],
+    ['中国国际经济贸易仲裁委员会', '贸仲', 'source-commerce']
+  ];
+
+  var items = [];
+  blocks.forEach(function (b) {
+    var lines = b.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!lines.length) return;
+    var title = fnStripMarks(lines[0]);
+    if (title.length < 5 && lines[1]) { title = fnStripMarks(lines[1]); lines = lines.slice(1); }
+    if (!title) return;
+
+    var urlM = b.match(/https?:\/\/[^\s)）\]】"'<>，。；]+/);
+    var url = urlM ? urlM[0] : '';
+    var dM = b.match(/(20\d{2})\s*[年\-\/\.]\s*(\d{1,2})\s*(?:[月\-\/\.]\s*(\d{1,2}))?/);
+    var date = dM ? (dM[1] + '年' + dM[2] + '月' + (dM[3] ? dM[3] + '日' : '')) : '';
+
+    var source = '', sourceClass = 'source-npc';
+    for (var i = 0; i < srcMap.length; i++) {
+      if (b.indexOf(srcMap[i][0]) >= 0) { source = srcMap[i][1]; sourceClass = srcMap[i][2]; break; }
+    }
+    if (!source) source = '前沿动态';
+
+    var summary = lines.slice(1).join(' ')
+      .replace(/https?:\/\/[^\s)）\]】"'<>，。；]+/g, '')
+      .replace(/(来源|出处|发布机构)[：:]\s*\S+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (summary.length > 260) summary = summary.slice(0, 260) + '…';
+
+    items.push({
+      id: 'fn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      title: title,
+      summary: summary,
+      source: source,
+      sourceClass: sourceClass,
+      date: date || '最新',
+      sourceURL: url,
+      course: '',
+      teachingNote: null,
+      status: 'draft',
+      createdAt: new Date().toISOString()
+    });
+  });
+  return items;
+}
+
+// ---------- 生成教学解读（挂到库内具体知识块）----------
+function fnBuildNote(item) {
+  var q = (item.title || '') + ' ' + (item.summary || '');
+  var hits = [];
+  try {
+    if (typeof BM25 !== 'undefined' && typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS && KB_CHUNKS.length > 50) {
+      hits = BM25.search(q, 12) || [];
+    }
+  } catch (e) { hits = []; }
+  hits = hits.filter(function (h) { return h && h.chunk && h.chunk.s !== '前沿动态'; }).slice(0, 4);
+
+  var tags = [];
+  hits.forEach(function (h) { var c = h.chunk.c; if (c && tags.indexOf(c) < 0) tags.push(c); });
+  hits.slice(0, 2).forEach(function (h) {
+    var s = h.chunk.s;
+    if (s && tags.indexOf(s) < 0 && tags.length < 5) tags.push(s);
+  });
+  if (!tags.length) tags = [item.course || '涉外法治'];
+
+  var t1 = hits[0] ? (hits[0].chunk.t || '') : '';
+  var t2 = hits[1] ? (hits[1].chunk.t || '') : '';
+  var sug = '结合本条动态，在「' + (t1 || '涉外法治前沿') + '」' + (t2 ? '、「' + t2 + '」' : '') + '相关内容中组织讨论：';
+  sug += '(1) 这条动态反映的规则变化或实践突破是什么；';
+  sug += '(2) 它与现行' + (tags[1] || tags[0]) + '规则如何衔接，是否产生新的适用争议；';
+  sug += '(3) 对中国涉外法治实践和涉外法律人才培养有何启示。';
+
+  var kb = hits[0]
+    ? ('关联知识库：' + (hits[0].chunk.f || '') + ' > ' + (hits[0].chunk.t || ''))
+    : '关联知识库：涉外法治战略文件汇编';
+
+  return { knowledgeTags: tags.slice(0, 5), suggestion: sug, kbHint: kb };
+}
+
+function _fnEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// ---------- 教师端：前沿动态发布台 ----------
+function fnRenderTeacherTab(container, subTabsHtml) {
+  if (!_fnState.loaded) { _fnState.loaded = true; fnLocalLoad(); fnLoadFromCloud(); }
+
+  window._fnCourseOpts = function (sel) {
+    return '<option value="">选择学科</option>' + FN_COURSES.map(function (c) {
+      return '<option value="' + c + '"' + (sel === c ? ' selected' : '') + '>' + c + '</option>';
+    }).join('');
+  };
+
+  var html = subTabsHtml +
+    '<div style="margin-top:18px">' +
+      '<div style="background:linear-gradient(135deg,#fff7f2,#fff2ec);border-radius:16px;padding:20px 22px;margin-bottom:16px">' +
+        '<div style="font-size:1rem;font-weight:700;color:var(--primary);margin-bottom:6px">📰 前沿动态发布台</div>' +
+        '<div style="font-size:0.8rem;color:var(--text-secondary);line-height:1.7;margin-bottom:12px">' +
+          '把每天看到的涉外法治最新信息粘贴进来 → 自动拆条、自动生成教学解读（挂到库内具体知识块）→ 发布后学生端即时可见，并自动进入智能问答语料和备课素材池。' +
+        '</div>' +
+        '<textarea id="fnPaste" rows="8" placeholder="粘贴原始推送内容，条目之间空一行更准。例如：&#10;&#10;1. 司法部发布首批涉外法律服务典型案例&#10;司法部于12月3日发布首批18个涉外法律服务典型案例，覆盖跨境投资、海事海商等领域……&#10;来源：司法部  2026年12月3日  https://www.moj.gov.cn/&#10;&#10;2. 最高法发布涉外民商事审判白皮书&#10;……" ' +
+          'style="width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid var(--border-light);border-radius:12px;font-size:0.84rem;line-height:1.7;resize:vertical"></textarea>' +
+        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px">' +
+          '<button onclick="fnParseDraft()" style="padding:10px 22px;border:none;border-radius:10px;background:var(--primary);color:#fff;cursor:pointer;font-size:0.86rem">解析并生成解读</button>' +
+          '<button onclick="document.getElementById(\'fnPaste\').value=\'\';_fnState.draft=[];fnRenderDraft()" style="padding:10px 16px;border:1px solid var(--border-light);border-radius:10px;background:#fff;cursor:pointer;font-size:0.84rem">清空</button>' +
+          '<span style="font-size:0.76rem;color:var(--text-secondary)">条目之间空一行更准</span>' +
+        '</div>' +
+      '</div>' +
+      '<div id="fnDraftBox"></div>' +
+      '<div id="fnPubBox" style="margin-top:18px"></div>' +
+    '</div>';
+
+  container.innerHTML = html;
+  fnRenderDraft();
+  fnRenderPublished();
+}
+
+function fnParseDraft() {
+  var ta = document.getElementById('fnPaste');
+  var items = fnParse(ta ? ta.value : '');
+  if (!items.length) { showToast('没解析出条目，检查一下内容里有没有标题行'); return; }
+  var kbLen = (typeof KB_CHUNKS !== 'undefined' && KB_CHUNKS) ? KB_CHUNKS.length : 0;
+  if (kbLen <= 50) { try { if (typeof _kbEnsure === 'function') _kbEnsure(); } catch (e) {} }
+  items.forEach(function (it) { it.teachingNote = fnBuildNote(it); });
+  _fnState.draft = items;
+  _fnState.parsed = true;
+  fnRenderDraft();
+  showToast('已解析 ' + items.length + ' 条，确认后点发布');
+}
+
+function fnDraftSet(i, field, val) { if (_fnState.draft[i]) _fnState.draft[i][field] = val; }
+function fnDraftCourse(i, val) { if (_fnState.draft[i]) _fnState.draft[i].course = val; }
+
+function fnDraftNote(i) {
+  if (!_fnState.draft[i]) return;
+  _fnState.draft[i].teachingNote = fnBuildNote(_fnState.draft[i]);
+  fnRenderDraft();
+  showToast('已重新生成教学解读');
+}
+
+function fnDraftDrop(i) { _fnState.draft.splice(i, 1); fnRenderDraft(); }
+
+function fnRenderDraft() {
+  var box = document.getElementById('fnDraftBox');
+  if (!box) return;
+  var d = _fnState.draft;
+  if (!d.length) { box.innerHTML = ''; return; }
+
+  var html = '<div style="background:#fff;border:1px solid var(--border-light);border-radius:14px;padding:16px 18px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
+      '<div style="font-size:0.9rem;font-weight:700">待发布 ' + d.length + ' 条</div>' +
+      '<button onclick="fnPublishDraft()" style="padding:9px 20px;border:none;border-radius:10px;background:#16a34a;color:#fff;cursor:pointer;font-size:0.84rem">全部发布</button>' +
+    '</div>';
+
+  d.forEach(function (it, i) {
+    var note = it.teachingNote || { knowledgeTags: [], suggestion: '', kbHint: '' };
+    html += '<div style="border:1px solid var(--border-light);border-radius:12px;padding:14px;margin-bottom:12px;background:#fcfdff">' +
+      '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">' +
+        '<span style="font-size:0.74rem;color:#fff;background:var(--primary);border-radius:6px;padding:2px 7px">' + (i + 1) + '</span>' +
+        '<input value="' + _fnEsc(it.title) + '" oninput="fnDraftSet(' + i + ',\'title\',this.value)" ' +
+          'style="flex:1;padding:8px 10px;border:1px solid var(--border-light);border-radius:8px;font-size:0.86rem;font-weight:600">' +
+        '<button onclick="fnDraftDrop(' + i + ')" style="border:none;background:none;color:#dc3545;cursor:pointer;font-size:0.8rem">删除</button>' +
+      '</div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:0.76rem;color:var(--text-secondary)">' +
+        '<span class="source-badge ' + _fnEsc(it.sourceClass) + '">' + _fnEsc(it.source) + '</span>' +
+        '<span>' + _fnEsc(it.date) + '</span>' +
+        (it.sourceURL ? '<a href="' + _fnEsc(it.sourceURL) + '" target="_blank" rel="noopener" class="source-link" style="font-size:0.76rem">原文链接</a>' : '') +
+        '<select onchange="fnDraftCourse(' + i + ',this.value)" style="padding:5px 8px;border:1px solid var(--border-light);border-radius:8px;font-size:0.76rem">' +
+          (window._fnCourseOpts ? window._fnCourseOpts(it.course) : '') + '</select>' +
+      '</div>' +
+      '<textarea oninput="fnDraftSet(' + i + ',\'summary\',this.value)" rows="3" ' +
+        'style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border-light);border-radius:8px;font-size:0.8rem;line-height:1.6;resize:vertical">' + _fnEsc(it.summary) + '</textarea>' +
+      '<div style="margin-top:10px;background:#f6f9ff;border-radius:10px;padding:10px 12px">' +
+        '<div style="font-size:0.76rem;font-weight:700;color:var(--primary);margin-bottom:6px">📖 教学解读（自动生成）' +
+          '<button onclick="fnDraftNote(' + i + ')" style="margin-left:10px;border:1px solid var(--border-light);background:#fff;border-radius:6px;padding:2px 8px;font-size:0.72rem;cursor:pointer">重新生成</button></div>' +
+        '<div style="margin-bottom:6px">' + (note.knowledgeTags || []).map(function (t) {
+          return '<span class="knowledge-tag">' + _fnEsc(t) + '</span>';
+        }).join('') + '</div>' +
+        '<div style="font-size:0.78rem;line-height:1.7;color:var(--text-secondary)">' + _fnEsc(note.suggestion || '') + '</div>' +
+        '<div style="font-size:0.74rem;color:var(--accent);margin-top:6px">📚 ' + _fnEsc(note.kbHint || '') + '</div>' +
+      '</div>' +
+    '</div>';
+  });
+  html += '</div>';
+  box.innerHTML = html;
+}
+
+function fnPublishDraft() {
+  var d = _fnState.draft;
+  if (!d.length) { showToast('没有待发布内容'); return; }
+  var u = (typeof AppState !== 'undefined' && AppState.currentUser) || {};
+  var now = new Date().toISOString();
+  d.forEach(function (it) {
+    it.status = 'published';
+    it.createdAt = now;
+    it.publisher = u.name || u.studentId || '教师';
+    if (!it.teachingNote) it.teachingNote = fnBuildNote(it);
+    var exist = -1;
+    for (var i = 0; i < _fnState.items.length; i++) { if (_fnState.items[i].id === it.id) { exist = i; break; } }
+    if (exist >= 0) _fnState.items[exist] = it; else _fnState.items.unshift(it);
+  });
+  fnLocalSave();
+  fnInjectKB();
+  var n = d.length;
+  fnCloudInsert(d).then(function (ok) {
+    showToast(ok ? ('已发布 ' + n + ' 条，学生端即时可见') : ('已发布 ' + n + ' 条（云端同步失败，已存本机）'));
+  });
+  _fnState.draft = [];
+  var ta = document.getElementById('fnPaste');
+  if (ta) ta.value = '';
+  fnRenderDraft();
+  fnRenderPublished();
+  if (document.getElementById('tab-news')) {
+    try { renderIdeologyModule(); switchZhijianTab('news'); } catch (e) {}
+  }
+}
+
+function fnToggleStatus(id) {
+  for (var i = 0; i < _fnState.items.length; i++) {
+    if (_fnState.items[i].id === id) {
+      var it = _fnState.items[i];
+      it.status = (it.status === 'off') ? 'published' : 'off';
+      fnLocalSave(); fnInjectKB(); fnCloudInsert([it]); fnRenderPublished();
+      showToast(it.status === 'off' ? '已下架，学生端不再显示' : '已恢复显示');
+      return;
+    }
+  }
+}
+
+function fnDeleteNews(id) {
+  for (var i = 0; i < _fnState.items.length; i++) {
+    if (_fnState.items[i].id === id) {
+      var it = _fnState.items[i];
+      it.status = 'deleted';
+      fnLocalSave(); fnInjectKB(); fnCloudInsert([it]); fnRenderPublished();
+      showToast('已删除');
+      return;
+    }
+  }
+}
+
+function fnRenderPublished() {
+  var box = document.getElementById('fnPubBox');
+  if (!box) return;
+  var all = _fnState.items.filter(function (i) { return i && i.status !== 'deleted'; }).slice(0, 60);
+  var pub = fnPublished();
+  var html = '<div style="background:#fff;border:1px solid var(--border-light);border-radius:14px;padding:16px 18px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+      '<div style="font-size:0.9rem;font-weight:700">已发布动态（' + pub.length + '）</div>' +
+      '<div style="font-size:0.74rem;color:var(--text-secondary)">' + (_fnState.loaded ? '已同步云端' : '同步中…') + '</div>' +
+    '</div>';
+  if (!all.length) {
+    html += '<div style="font-size:0.8rem;color:var(--text-secondary);padding:14px 0;text-align:center">还没有发布过动态，上面粘贴一条试试</div>';
+  } else {
+    all.forEach(function (it) {
+      var off = (it.status === 'off');
+      html += '<div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px dashed var(--border-light)">' +
+        '<span style="font-size:0.72rem;color:var(--text-secondary);min-width:82px">' + _fnEsc(it.date || '') + '</span>' +
+        '<span style="flex:1;font-size:0.82rem;' + (off ? 'color:#9aa4b2;text-decoration:line-through' : '') + '">' + _fnEsc(it.title) + '</span>' +
+        '<span style="font-size:0.72rem;color:var(--text-secondary)">' + _fnEsc(it.course || '通用') + '</span>' +
+        '<button onclick="fnToggleStatus(\'' + it.id + '\')" style="border:1px solid var(--border-light);background:#fff;border-radius:6px;padding:3px 8px;font-size:0.72rem;cursor:pointer">' + (off ? '恢复' : '下架') + '</button>' +
+        '<button onclick="fnDeleteNews(\'' + it.id + '\')" style="border:none;background:none;color:#dc3545;cursor:pointer;font-size:0.74rem">删除</button>' +
+      '</div>';
+    });
+  }
+  html += '</div>';
+  box.innerHTML = html;
+}
+
+// ---------- 学生端联动：一键用作备课素材 ----------
+function fnToPrep(id) {
+  var n = findNewsById(id);
+  if (!n) return;
+  if (typeof _prepState === 'undefined') { showToast('备课工作台未就绪'); return; }
+  var mat = {
+    t: n.title,
+    s: '前沿动态',
+    f: n.source || '前沿动态',
+    x: (n.summary || '') + (n.teachingNote && n.teachingNote.suggestion ? '\n教学建议：' + n.teachingNote.suggestion : '')
+  };
+  if (_prepState.basket.some(function (b) { return b.t === mat.t; })) { showToast('这条已在素材筐里'); return; }
+  if (_prepState.basket.length >= 8) { showToast('素材筐最多 8 段，建议精选'); return; }
+  _prepState.basket.push(mat);
+  try { prepRenderBasket(); } catch (e) {}
+  showToast('已加入备课素材筐，去「个人空间 → 备课工作台」生成研讨任务');
+}
+
+// ---------- 启动：本地先加载，云端后同步 ----------
+(function fnBootstrap() {
+  fnLocalLoad();
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    if (fnSb()) {
+      clearInterval(timer);
+      fnLoadFromCloud();
+    } else if (tries >= 25) {
+      clearInterval(timer);
+      _fnState.loaded = true;
+      fnInjectKB();
+    }
+  }, 800);
+})();
+
+
 function renderTeacherPanel() {
   var panel = document.getElementById('teacherPanelInline');
   if (panel) renderTeacherPanelTo(panel);
@@ -7148,6 +7626,7 @@ function renderTeacherPanelTo(container) {
     '<button class="teacher-sub-tab' + (subTab === 'tasks' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'tasks\')">📋 任务管理</button>' +
     '<button class="teacher-sub-tab' + (subTab === 'materials' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'materials\')">📁 素材管理</button>' +
     '<button class="teacher-sub-tab' + (subTab === 'prep' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'prep\')">🧑‍🏫 备课工作台</button>' +
+    '<button class="teacher-sub-tab' + (subTab === 'frontier' ? ' active' : '') + '" onclick="switchTeacherSubTab(\'frontier\')">📰 前沿动态</button>' +
   '</div>';
   
   if (subTab === 'students') {
@@ -7158,6 +7637,8 @@ function renderTeacherPanelTo(container) {
     renderTeacherMaterialsTab(container, subTabsHtml);
   } else if (subTab === 'prep') {
     renderTeacherPrepTab(container, subTabsHtml);
+  } else if (subTab === 'frontier') {
+    fnRenderTeacherTab(container, subTabsHtml);
   }
 }
 
@@ -8462,7 +8943,8 @@ function renderIdeologyModule() {
       + '</div>';
   }).join('');
 
-  const newsHtml = MockData.zhijianNews.map(function(news) {
+  const _fnNewsList = (typeof fnNewsForDisplay === 'function') ? fnNewsForDisplay() : MockData.zhijianNews;
+  const newsHtml = _fnNewsList.map(function(news) {
     var newsFavId = 'news-' + news.id;
     var newsIsFav = isFavorited(newsFavId);
     var newsFavClass = newsIsFav ? 'fav-btn active' : 'fav-btn';
@@ -8470,7 +8952,7 @@ function renderIdeologyModule() {
     var newsCategory = (news.teachingNote && news.teachingNote.knowledgeTags && news.teachingNote.knowledgeTags.length > 0) ? news.teachingNote.knowledgeTags[0] : '涉外法治';
     return '<div class="news-card ' + news.sourceClass + '" onclick="toggleNewsNote(\'' + news.id + '\')">'
       + '<div class="news-card-header">'
-      + '<h4>' + news.title + '</h4>'
+      + '<h4>' + (news._isNew ? '<span style="background:#e5484d;color:#fff;font-size:0.6rem;padding:1px 6px;border-radius:999px;margin-right:6px;vertical-align:middle">NEW</span>' : '') + news.title + '</h4>'
       + '<span class="source-badge ' + news.sourceClass + '">' + news.source + '</span>'
       + '</div>'
       + '<p class="news-card-summary">' + news.summary + '</p>'
@@ -8479,6 +8961,7 @@ function renderIdeologyModule() {
       + '<div style="display:flex;align-items:center;gap:10px">'
       + (news.sourceURL ? '<a href="' + news.sourceURL + '" target="_blank" rel="noopener" class="source-link" onclick="event.stopPropagation()">阅读原文 →</a>' : '')
       + '<button class="' + newsFavClass + '" onclick="event.stopPropagation();toggleNewsFav(\'' + news.id + '\',this)" title="收藏此动态">' + newsFavIcon + '</button>'
+      + '<button onclick="event.stopPropagation();fnToPrep(\'' + news.id + '\')" title="加入备课素材筐" style="border:none;background:#eef4ff;color:var(--primary);border-radius:8px;padding:3px 8px;font-size:0.72rem;cursor:pointer">🧑‍🏫 备课</button>'
       + '<span class="expand-icon"><span class="expand-arrow">▼</span> 教学解读</span>'
       + '</div>'
       + '</div>'
