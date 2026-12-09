@@ -61,11 +61,11 @@
 <link rel="preconnect" href="https://buckhpuxcenmnthxumuh.supabase.co">
 <script>
   (function () {
-    var V = '20261130g';
+    var V = '20261130h';
     var CDN = [
-      'https://testingcf.jsdelivr.net/gh/felicewang90/sanguofa@f8a4ec30339f987eda0f827940ccca93b0333596/',
-      'https://gcore.jsdelivr.net/gh/felicewang90/sanguofa@f8a4ec30339f987eda0f827940ccca93b0333596/',
-      'https://cdn.jsdelivr.net/gh/felicewang90/sanguofa@f8a4ec30339f987eda0f827940ccca93b0333596/',
+      'https://testingcf.jsdelivr.net/gh/felicewang90/sanguofa@d1fd97e518066ca97959c4e42b073a32249fb355/',
+      'https://gcore.jsdelivr.net/gh/felicewang90/sanguofa@d1fd97e518066ca97959c4e42b073a32249fb355/',
+      'https://cdn.jsdelivr.net/gh/felicewang90/sanguofa@d1fd97e518066ca97959c4e42b073a32249fb355/',
       ''
     ];
     window.__ASSET_BASE__ = CDN[0];
@@ -97,19 +97,33 @@
       })(0);
     })();
 
-    // 3) 主程序（知识库分片复用同一个可用基址）
-    (function app(i) {
-      if (i >= CDN.length) return;
-      window.__ASSET_BASE__ = CDN[i];
-      var s = document.createElement('script');
-      s.src = CDN[i] + 'app.min.js?v=' + V;
-      s.onerror = function () {
-        if (CDN[i] === '') return;
-        window.__ASSET_BASE__ = '';
-        app(i + 1);
-      };
-      document.body.appendChild(s);
-    })(0);
+    // 3) 主程序（必须等 body 就绪，否则 document.body 为 null 会导致白屏）
+    function _bootApp() {
+      (function app(i) {
+        if (i >= CDN.length) return;
+        window.__ASSET_BASE__ = CDN[i];
+        var s = document.createElement('script');
+        s.src = CDN[i] + 'app.min.js?v=' + V;
+        s.onerror = function () {
+          if (CDN[i] === '') return;
+          window.__ASSET_BASE__ = '';
+          app(i + 1);
+        };
+        // 挂到 head 即可：此时 body 可能还没解析出来，但脚本是异步的，
+        // 主程序内部用 _onReady 等待 DOM 就绪，不会出现"初始化时机错过"的白屏
+        (document.head || document.documentElement).appendChild(s);
+      })(0);
+    }
+    _bootApp();
+
+    // 兜底提示：10 秒仍未启动则告知用户，避免一直白屏
+    setTimeout(function () {
+      if (window.AppState) return;
+      var t = document.querySelector('#page-loader .loader-subtext');
+      if (t) { t.textContent = '加载超时，请检查网络后刷新页面'; t.style.color = '#ffd666'; }
+      var sp = document.querySelector('#xiaojiSplash .sp-sub');
+      if (sp) { sp.textContent = '加载超时，请刷新页面重试'; }
+    }, 10000);
   })();
   </script>
 </head>
