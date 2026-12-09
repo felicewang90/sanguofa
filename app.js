@@ -31,6 +31,7 @@ function _sbInit() {
       _sbConfigured = true;
       console.log('[Supabase] Client initialized');
       _sbFlushQueue();
+      if (typeof _authReconcile === 'function') setTimeout(function () { try { _authReconcile(); } catch (e) {} }, 500);
     } else {
       console.warn('[Supabase] SDK not loaded yet');
       _sbConfigured = false;
@@ -420,8 +421,8 @@ function closeSupabaseSettings() {
       var schedule = window.requestIdleCallback || function (cb) { return setTimeout(cb, 1200); };
       try { schedule(start); } catch (e) { setTimeout(start, 1500); }
     };
-    if (document.readyState === 'complete') setTimeout(later, 5000);
-    else window.addEventListener('load', function () { setTimeout(later, 5000); });
+    if (document.readyState === 'complete') setTimeout(later, 10000);
+    else window.addEventListener('load', function () { setTimeout(later, 10000); });
   }
 
 
@@ -2222,45 +2223,72 @@ function loadDemoData(user) {
 }
 
 
-async function initApp() {
-  // First check Supabase session
-  var loggedIn = false;
-  if (sbAuthClient) {
-    try {
-      loggedIn = await checkAuthState();
-    } catch(e) {
-      console.warn('[Supabase] checkAuthState failed:', e);
-    }
-  }
-  
-  if (!loggedIn) {
-    // Fallback: check localStorage
-    var savedUser = null;
-    try {
-      var raw = localStorage.getItem('sanguofa_current_user');
-      if (raw) savedUser = JSON.parse(raw);
-    } catch(e) {}
-    
-    if (savedUser && savedUser.studentId && savedUser.name) {
-      AppState.currentUser = savedUser;
-      AppState.isGuest = false;
-      AppState.isTeacherMode = (savedUser.role === 'teacher');
-    } else {
-      AppState.isGuest = true;
-      AppState.currentUser = null;
-      AppState.isTeacherMode = false;
-    }
+function initApp() {
+  // 首屏不等待云端会话：先用本机缓存的登录态立即渲染
+  var savedUser = null;
+  try {
+    var raw = localStorage.getItem('sanguofa_current_user');
+    if (raw) savedUser = JSON.parse(raw);
+  } catch (e) {}
+  if (savedUser && savedUser.studentId && savedUser.name) {
+    AppState.currentUser = savedUser;
+    AppState.isGuest = false;
+    AppState.isTeacherMode = (savedUser.role === 'teacher');
+  } else {
+    AppState.currentUser = null;
+    AppState.isGuest = true;
+    AppState.isTeacherMode = false;
   }
   startApp();
+  // 后台校验云端会话，只有身份变化才重绘
+  setTimeout(function () { _authReconcile(); }, 1200);
+}
+
+var _authReconciling = false;
+async function _authReconcile() {
+  if (_authReconciling || !sbAuthClient) return;
+  _authReconciling = true;
+  var before = AppState.currentUser ? (AppState.currentUser.studentId + '|' + AppState.currentUser.role) : 'guest';
+  try { await checkAuthState(); } catch (e) { _authReconciling = false; return; }
+  _authReconciling = false;
+  var after = AppState.currentUser ? (AppState.currentUser.studentId + '|' + AppState.currentUser.role) : 'guest';
+  if (before === after) return;
+  console.log('[auth] 会话变化，重绘导航：', before, '->', after);
+  try {
+    renderNavbar();
+    _modReset();
+    renderModuleFor(AppState.currentPage || 'dashboard');
+    if (AppState.currentPage === 'profile' && typeof renderProfile === 'function') renderProfile();
+  } catch (e) {}
+}
+
+// === 首屏性能：模块懒渲染（只渲染当前页，其余空闲补） ===
+var _modReady = {};
+function renderModuleFor(page) {
+  try {
+    if (page === 'dashboard') { if (_modReady.dashboard) return; renderDashboard(); _modReady.dashboard = 1; }
+    else if (page === 'qa') { if (_modReady.qa) return; renderQAModule(); _modReady.qa = 1; }
+    else if (page === 'case') { if (_modReady.case) return; renderCaseModule(); _modReady.case = 1; }
+    else if (page === 'assess') { if (_modReady.assess) return; renderAssessModule(); _modReady.assess = 1; }
+    else if (page === 'ideology') { if (_modReady.ideology) return; renderIdeologyModule(); _modReady.ideology = 1; }
+  } catch (e) { console.warn('[lazy] render failed:', page, e); }
+}
+function _modReset() { _modReady = {}; }
+function _idleStep(fn) {
+  var sch = window.requestIdleCallback || function (cb) { return setTimeout(function () { cb({ timeRemaining: function () { return 8; } }); }, 200); };
+  try { sch(fn, { timeout: 1500 }); } catch (e) { setTimeout(fn, 300); }
+}
+function _warmRemainingModules() {
+  var queue = ['qa', 'ideology', 'assess', 'case'];
+  (function next() {
+    if (!queue.length) return;
+    _idleStep(function () { renderModuleFor(queue.shift()); next(); });
+  })();
 }
 
 function startApp() {
   renderNavbar();
-  renderDashboard();
-  renderQAModule();
-  renderCaseModule();
-  renderAssessModule();
-  renderIdeologyModule();
+  renderModuleFor('dashboard');   // 首屏只渲染首页，其余模块按需渲染
   renderFooter();
   
   // 加载学生学习进度（按用户隔离）
@@ -2272,17 +2300,18 @@ function startApp() {
   // 根据角色显示页面
   showPage('dashboard');
   
-  // 隐藏页面加载提示
+  // 首屏已绘制：立刻收起启动页与加载提示，不等全部资源 load
+  try { if (window.__xiaojiHideSplash) window.__xiaojiHideSplash(); } catch (e) {}
   var loader = document.getElementById('page-loader');
   if (loader) {
-    setTimeout(function() {
-      loader.classList.add('hidden');
-      setTimeout(function() { loader.remove(); }, 500);
-    }, 300);
+    loader.classList.add('hidden');
+    setTimeout(function() { if (loader.parentNode) loader.remove(); }, 400);
   }
 
   // 首屏就绪后，空闲时后台预取知识库
   try { if (typeof _kbPrefetch === 'function') _kbPrefetch(); } catch (e) { console.warn(e); }
+  // 空闲时把其余模块预渲染好，保证后续切换零等待
+  _idleStep(_warmRemainingModules);
 }
 
 // === Login / Logout (Supabase Auth) ===
@@ -3119,13 +3148,9 @@ async function handleLogout() {
   AppState.studentProgress = {};
   AppState.currentPage = 'dashboard';
   
-  // Re-render everything for guest mode
+  // Re-render everything for guest mode（模块缓存重置，按需重绘）
+  _modReset();
   renderNavbar();
-  renderDashboard();
-  renderQAModule();
-  renderCaseModule();
-  renderAssessModule();
-  renderIdeologyModule();
   showPage('dashboard');
   
   // Show login overlay
@@ -3191,6 +3216,9 @@ function showPage(page) {
   }
   
   AppState.currentPage = page;
+
+  // 首屏性能：切换页面时才渲染对应模块
+  renderModuleFor(page);
 
   // 课堂实时层：离开课堂页时清理通道，避免重复订阅
   if (prevPage === 'classroom' && page !== 'classroom' && typeof _liveLeave === 'function') {
@@ -12672,6 +12700,7 @@ window.addEventListener('online', function() {
 
 // ====== 小际启动页：内容就绪后淡出 ======
 (function(){
+  window.__xiaojiHideSplash = hideSplash;
   function hideSplash(){
     var el = document.getElementById('xiaojiSplash');
     if (!el || el.classList.contains('splash-out')) return;
