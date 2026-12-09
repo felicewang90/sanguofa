@@ -2262,6 +2262,12 @@ async function _authReconcile() {
   } catch (e) {}
 }
 
+// === 就绪助手：本脚本可能是动态注入的，执行时 DOMContentLoaded 可能已过 ===
+function _onReady(fn) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+  else setTimeout(fn, 0);
+}
+
 // === 首屏性能：模块懒渲染（只渲染当前页，其余空闲补） ===
 var _modReady = {};
 function renderModuleFor(page) {
@@ -2285,6 +2291,8 @@ function _warmRemainingModules() {
     _idleStep(function () { renderModuleFor(queue.shift()); next(); });
   })();
 }
+
+window.__appInit = function () { try { initApp(); } catch (e) { console.warn('[boot] initApp failed:', e); } };
 
 function startApp() {
   renderNavbar();
@@ -9223,7 +9231,7 @@ function showToast(message) {
 }
 
 // === 启动应用 ===
-document.addEventListener('DOMContentLoaded', function() { initApp(); });
+_onReady(function() { initApp(); });
 
 // ====== Supabase 免费项目保活心跳（防7天无活动自动暂停）=====
 // 策略：页面加载后每23小时调用一次轻量 API 重置计时器，
@@ -12690,7 +12698,7 @@ function renderDebateStudentRecords(container) {
 
 
 // === Supabase Startup ===
-document.addEventListener('DOMContentLoaded', function() {
+_onReady(function() {
   // Wait a bit for SDK to load
   setTimeout(function() { _sbInit(); }, 1000);
 });
